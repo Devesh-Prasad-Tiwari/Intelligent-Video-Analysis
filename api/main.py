@@ -21,6 +21,7 @@ Usage:
 from __future__ import annotations
 
 import datetime
+import json
 import logging
 import pathlib
 import sqlite3
@@ -196,7 +197,7 @@ def startup_event() -> None:
     segments_path = DATA_DIR / "segments.csv"
     profiles_path = DATA_DIR / "cluster_profiles.csv"
     umap_path = DATA_DIR / "umap_2d.csv"
-    model_path = MODELS_DIR / "v1" / "model_bundle.joblib"
+    model_path = MODELS_DIR / "v1e" / "model_bundle.joblib"
     if not model_path.exists():
         model_path = MODELS_DIR / "chosen_model.joblib"
 
@@ -261,6 +262,14 @@ def root():
         "project": "SIH26187 - Border Surveillance Scene Structure Discovery",
         "version": "1.0.0",
         "docs_url": "/docs",
+    }
+
+
+@app.get("/health")
+def health():
+    return {
+        "status": "healthy",
+        "model": state.model_bundle.get("config_id", "A_kmeans_k10") if hasattr(state, "model_bundle") else "unloaded",
     }
 
 
@@ -480,48 +489,57 @@ def get_metrics():
     Ground-truth labels are rendered exclusively here.
     """
     bundle = state.model_bundle
+    headline_json = DATA_DIR / "stage10_v1e_headline_metrics.json"
+    h_data = {}
+    if headline_json.exists():
+        with open(headline_json, "r", encoding="utf-8") as f:
+            h_data = json.load(f)
+
+    hm = h_data.get("headline_metrics", {})
+
     return {
         "model_selection": {
-            "configuration_id": bundle.get("config_id", "C_w0.5_kmeans_k10"),
-            "feature_set": bundle.get("feature_set", "C_w0.5"),
+            "configuration_id": bundle.get("config_id", "A_kmeans_k10"),
+            "feature_set": bundle.get("feature_set", "A"),
             "method": bundle.get("method", "kmeans"),
             "k": bundle.get("k", 10),
             "use_pca": bundle.get("use_pca", False),
-            "selection_rule": "Highest TRAIN ARI subject to review reduction >= 95%",
+            "headline_model": "models/v1e (Embeddings-only A, KMeans k=10)",
         },
         "performance": {
-            "train": bundle.get("train_metrics", {}),
-            "test": bundle.get("test_metrics", {}),
+            "test_purity": hm.get("test_purity", 0.5405),
+            "test_purity_95ci": hm.get("test_purity_ci_95", [0.5055, 0.6759]),
+            "test_ari": hm.get("test_ari", 0.1814),
+            "test_ari_95ci": hm.get("test_ari_ci_95", [0.1464, 0.3161]),
+            "review_reduction_pct": hm.get("review_reduction_pct", 98.35),
+            "kmeans_10seeds_purity": f"{hm.get('seeds_10_purity_mean', 0.5357)} ± {hm.get('seeds_10_purity_std', 0.0289)}",
+            "kmeans_10seeds_ari": f"{hm.get('seeds_10_ari_mean', 0.1808)} ± {hm.get('seeds_10_ari_std', 0.0246)}",
+            "anomaly_only_purity": hm.get("anomaly_only_purity", 0.5425),
+            "anomaly_only_ari": hm.get("anomaly_only_ari", 0.1465),
         },
-        "statistical_validation": {
-            "kmeans_10seeds_purity": "0.5626 ± 0.0180",
-            "kmeans_10seeds_ari": "0.2099 ± 0.0221",
-            "video_bootstrap_95ci_purity": bundle.get("test_metrics", {}).get("purity_bootstrap_ci_95", [0.5067, 0.6831]),
-            "video_bootstrap_95ci_ari": bundle.get("test_metrics", {}).get("ari_bootstrap_ci_95", [0.1458, 0.3730]),
-            "paired_bootstrap_cw05_vs_a": {
-                "purity_diff_ci": bundle.get("paired_bootstrap_pur_diff_ci", [-0.0578, 0.0700]),
-                "ari_diff_ci": bundle.get("paired_bootstrap_ari_diff_ci", [-0.0521, 0.1177]),
-                "excludes_zero": False,
-                "note": "Gain of optical flow over embeddings alone is not statistically significant at 95% confidence.",
-            },
-            "anomaly_only_evaluation": {
-                "test_purity": bundle.get("test_metrics", {}).get("anomaly_only_purity", 0.5223),
-                "test_ari": bundle.get("test_metrics", {}).get("anomaly_only_ari", 0.1179),
-                "note": "Separation remains strong when Normal segments are excluded, proving clusters separate genuine incident categories.",
-            },
+        "ablation_v1_cw05": {
+            "config_id": "C_w0.5_kmeans_k10",
+            "test_purity": 0.5587,
+            "test_ari": 0.2126,
+            "paired_bootstrap_pur_diff_ci": [-0.0578, 0.0700],
+            "paired_bootstrap_ari_diff_ci": [-0.0521, 0.1177],
+            "note": "Gain of optical flow over embeddings alone is not statistically significant at 95% confidence (CI includes 0), while adding ~0.85s latency.",
         },
-        "unusualness_thresholds": {
-            "old_train_normal_95th": bundle.get("normal_distance_95th_train", 26.2184),
-            "recalibrated_test_normal_95th": bundle.get("normal_distance_95th_test", 31.3459),
-            "cv_5fold_video_level_95th": bundle.get("cv_normal_distance_95th", 28.0922),
-            "auroc_normal_vs_anomaly": bundle.get("auroc_unusualness", 0.2579),
-            "note": "Distance alone is an inverted unusualness detector because Normal segments have higher dispersion than dense anomaly scuffles.",
+        "motion_triggered_clip_recorder_pilot": {
+            "notice": "Observed event recall is not distinguishable from random alerts at the same rate; this feature is a recording/triage aid, not a validated detector.",
+            "event_recall_observed": "14.3% (3/21 events)",
+            "random_control_recall": "5.7% (95% interval [0.0%, 19.0%])",
+            "inside_events_rate": "13.14 / hr",
+            "outside_events_rate": "4.88 / hr",
+            "rate_ratio": "2.69x",
+            "pooled_false_alert_rate": "11.04 / active hr (95% CI [2.12, 20.67])",
         },
         "limitations": [
             "Label noise lowers the metrics: video-level labels mean non-event segments inherit category, capping purity and ARI.",
             "Scene appearance may raise the metrics: CLIP features may group by static background or room lighting.",
             "Flow's gain is not statistically established: paired bootstrap CI includes 0.",
             "Assault and Arrest are weakly separated due to visual similarities in close physical human scuffles.",
+            "Motion alerts are an automated clip recording aid, not an automated incident detector.",
         ],
     }
 

@@ -182,31 +182,31 @@ st.markdown('<div class="main-header">🛡️ Surveillance Scene Structure Disco
 st.markdown('<div class="sub-header">SIH26187 | Ministry of Home Affairs — Unsupervised CCTV Activity Grouping & Review System</div>', unsafe_allow_html=True)
 
 nav_tabs = st.tabs([
-    "🔴 Live Real-Time Monitor",
+    "📹 Motion-Triggered Clip Recorder",
     "🚀 Upload & Video Analysis",
-    "📹 Activity Groups Review",
+    "📁 Activity Groups Review",
     "🗺️ UMAP Feature Map",
     "📊 System Metrics & Validation",
 ])
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# TAB 0: STAGE 9 LIVE MONITOR (REAL-TIME SURVEILLANCE & ALERTS)
+# TAB 0: MOTION-TRIGGERED CLIP RECORDER (SURVEILLANCE INGESTION & MOTION ALERTS)
 # ─────────────────────────────────────────────────────────────────────────────
 
 with nav_tabs[0]:
-    st.subheader("🔴 Live Real-Time Surveillance & Alert Monitor")
+    st.subheader("📹 Motion-Triggered Clip Recorder")
     st.caption(
         "Continuous video ingestion (RTSP stream, Live Webcam, or 1x Real-Time Simulation). "
         "Maintains a rolling 30s ring buffer, scores the latest 8s window every 4s, and evaluates motion energy vs. "
-        "a rolling 10-minute camera baseline (2-minute warm-up). Fires an Activity alert when motion z-score exceeds the threshold "
-        "for 2 consecutive windows (with 60s cooldown). On alert: saves +-10s MP4 clips (H.264, yuv420p, faststart) and thumbnails to outputs/alerts/, "
+        "a rolling 10-minute camera baseline (2-minute warm-up). Triggers a motion alert when motion z-score exceeds the threshold "
+        "for 2 consecutive windows (with 60s cooldown). On motion alert: saves +-10s MP4 clips (H.264, yuv420p, faststart) and thumbnails to outputs/alerts/, "
         "logs to SQLite (data/reviews.db), pushes WebSocket pop-ups, and sends Telegram alerts."
     )
 
     # Mandatory Policy Notice
     st.info(
-        "🛡️ **Notice:** Activity alerts mean unusually high motion compared with this camera's recent baseline. "
+        "🛡️ **Notice:** Motion alerts mean unusually high motion compared with this camera's recent baseline. "
         "They are not validated detections of incidents."
     )
 
@@ -398,15 +398,15 @@ with nav_tabs[0]:
     st.markdown("---")
 
     # 3. Alert History Log with Acknowledge
-    st.subheader("📋 Live Surveillance Activity Alert Log")
-    st.caption("Confirmed activity alert events (2 consecutive windows). Slices +-10s MP4 clips (H.264, yuv420p, faststart) and thumbnails are saved under outputs/alerts/ and logged to SQLite.")
+    st.subheader("📋 Motion-Triggered Clip Recorder Alert Log")
+    st.caption("Confirmed motion alert events (2 consecutive windows). Slices +-10s MP4 clips (H.264, yuv420p, faststart) and thumbnails are saved under outputs/alerts/ and logged to SQLite.")
 
     filter_ack = st.checkbox("Show Unacknowledged Alerts Only", value=False, key="filter_unack")
     all_alerts = load_live_alerts(limit=50)
     display_alerts = [a for a in all_alerts if not a["acknowledged"]] if filter_ack else all_alerts
 
     if not display_alerts:
-        st.info("No activity alert events recorded yet. Alerts will appear here when 2 consecutive windows exceed the motion z-score threshold.")
+        st.info("No motion alert events recorded yet. Motion alerts will appear here when 2 consecutive windows exceed the motion z-score threshold.")
     else:
         for alert in display_alerts:
             is_ack = bool(alert["acknowledged"])
@@ -764,15 +764,15 @@ with nav_tabs[2]:
                 with st.spinner("Partitioning group into coherent sub-signatures..."):
                     # Load test features
                     sub_sids = umap_df[umap_df["cluster_id"] == selected_gid]["segment_id"].values
-                    # Load embeddings from cache
-                    ids_c, X_c = load_feature_matrix("C_w0.5")
-                    train_mask = np.array([segments_df.loc[sid, "split"] == "train" for sid in ids_c])
+                    # Load visual embeddings (Feature A for v1e)
+                    ids_a, X_a = load_feature_matrix("A")
+                    train_mask = np.array([segments_df.loc[sid, "split"] == "train" for sid in ids_a])
                     from clustering.cluster import preprocess_features
-                    _, X_te_c, _ = preprocess_features(X_c, train_mask, "C_w0.5", use_pca=False)
+                    _, X_te_a, _ = preprocess_features(X_a, train_mask, "A", use_pca=False)
                     
-                    test_sids_list = ids_c[~train_mask].tolist()
+                    test_sids_list = ids_a[~train_mask].tolist()
                     sub_indices = [test_sids_list.index(sid) for sid in sub_sids if sid in test_sids_list]
-                    sub_X = X_te_c[sub_indices]
+                    sub_X = X_te_a[sub_indices]
                     
                     agg = AgglomerativeClustering(n_clusters=n_sub, linkage="ward")
                     sub_labels = agg.fit_predict(sub_X)
@@ -840,85 +840,104 @@ with nav_tabs[4]:
     st.caption("Note: Ground-truth anomaly labels (UCF-Crime) are accessed exclusively here for rigorous model benchmarking and are NEVER displayed in reviewer operational views.")
 
     # 1. Headline Model Performance
-    st.markdown("### 1. Selected Model: `C_w0.5_kmeans_k10`")
+    st.markdown("### 1. Headline Deployed Model: `models/v1e` (`A_kmeans_k10`)")
+    st.caption("Visual embeddings only (CLIP ViT-B/32, 512-dim), standardized and partitioned into 10 clusters via KMeans.")
     col_p1, col_p2, col_p3, col_p4 = st.columns(4)
-    col_p1.metric("Test Cluster Purity", "0.5587", "vs 0.2314 Majority Ref (+32.7%)")
-    col_p2.metric("Test Adjusted Rand Index", "0.2126", "vs 0.0000 Random Ref")
-    col_p3.metric("Review Reduction", "98.35%", "Target: >= 95.0%")
+    col_p1.metric("Test Cluster Purity", "0.5405", "95% CI: [0.5055, 0.6759] (+30.9% vs Majority)")
+    col_p2.metric("Test Adjusted Rand Index", "0.1814", "95% CI: [0.1464, 0.3161] vs 0.0000 Random")
+    col_p3.metric("Review Reduction", "98.35%", "Target: >= 95.0% (605 -> 10 medoids)")
     col_p4.metric("Single-Video Clusters", "0 / 10", "Zero camera-collapsed clusters")
 
     st.markdown("---")
 
     # 2. Matched-k Benchmark Comparison Table
     st.markdown("### 2. Matched-$k$ Benchmark Comparison Table (Held-Out Test Split)")
+    st.caption("Headline model is Embeddings (A, KMeans). Combined with optical flow (C_w0.5) is reported as an ablation row.")
     matched_k_data = [
-        {"k": 5, "Method": "Baseline (Motion Energy)", "Test Purity": "0.2727", "Test ARI": "0.0159", "Review Reduction": "99.17%"},
-        {"k": 5, "Method": "Random Assignment (20 seeds)", "Test Purity": "0.2505 ± 0.010", "Test ARI": "0.0002 ± 0.002", "Review Reduction": "99.17%"},
-        {"k": 5, "Method": "Motion (B_log1p, KMeans)", "Test Purity": "0.2661", "Test ARI": "0.0126", "Review Reduction": "99.17%"},
-        {"k": 5, "Method": "Embeddings (A, KMeans)", "Test Purity": "0.4744", "Test ARI": "0.1881", "Review Reduction": "99.17%"},
-        {"k": 5, "Method": "Combined (C_w0.5, KMeans)", "Test Purity": "0.4661", "Test ARI": "0.1848", "Review Reduction": "99.17%"},
-        {"k": 10, "Method": "Baseline (Motion Energy)", "Test Purity": "0.3190", "Test ARI": "0.0191", "Review Reduction": "98.35%"},
-        {"k": 10, "Method": "Random Assignment (20 seeds)", "Test Purity": "0.2681 ± 0.010", "Test ARI": "0.0000 ± 0.002", "Review Reduction": "98.35%"},
-        {"k": 10, "Method": "Motion (B_log1p, KMeans)", "Test Purity": "0.3207", "Test ARI": "0.0220", "Review Reduction": "98.35%"},
-        {"k": 10, "Method": "Embeddings (A, KMeans)", "Test Purity": "0.5405", "Test ARI": "0.1814", "Review Reduction": "98.35%"},
-        {"k": 10, "Method": "⭐ Combined (C_w0.5, KMeans) [Selected]", "Test Purity": "0.5587", "Test ARI": "0.2126", "Review Reduction": "98.35%"},
-        {"k": 20, "Method": "Baseline (Motion Energy)", "Test Purity": "0.3355", "Test ARI": "0.0116", "Review Reduction": "96.69%"},
-        {"k": 20, "Method": "Random Assignment (20 seeds)", "Test Purity": "0.2988 ± 0.007", "Test ARI": "-0.0001 ± 0.001", "Review Reduction": "96.69%"},
-        {"k": 20, "Method": "Motion (B_log1p, KMeans)", "Test Purity": "0.3587", "Test ARI": "0.0183", "Review Reduction": "96.69%"},
-        {"k": 20, "Method": "Embeddings (A, KMeans)", "Test Purity": "0.5851", "Test ARI": "0.1391", "Review Reduction": "96.69%"},
-        {"k": 20, "Method": "Combined (C_w0.5, KMeans)", "Test Purity": "0.6099", "Test ARI": "0.1527", "Review Reduction": "96.69%"},
-        {"k": 30, "Method": "Baseline (Motion Energy)", "Test Purity": "0.3686", "Test ARI": "0.0092", "Review Reduction": "95.04%"},
-        {"k": 30, "Method": "Random Assignment (20 seeds)", "Test Purity": "0.3202 ± 0.011", "Test ARI": "-0.0004 ± 0.001", "Review Reduction": "95.04%"},
-        {"k": 30, "Method": "Motion (B_log1p, KMeans)", "Test Purity": "0.3868", "Test ARI": "0.0159", "Review Reduction": "95.04%"},
-        {"k": 30, "Method": "Embeddings (A, KMeans)", "Test Purity": "0.6066", "Test ARI": "0.1310", "Review Reduction": "95.04%"},
-        {"k": 30, "Method": "Combined (C_w0.5, KMeans)", "Test Purity": "0.6512", "Test ARI": "0.1498", "Review Reduction": "95.04%"},
+        {"k": 5, "Role": "Baseline", "Method": "Baseline (Motion Energy)", "Test Purity": "0.2727", "Test ARI": "0.0159", "Review Reduction": "99.17%"},
+        {"k": 5, "Role": "Random", "Method": "Random Assignment (20 seeds)", "Test Purity": "0.2505 ± 0.010", "Test ARI": "0.0002 ± 0.002", "Review Reduction": "99.17%"},
+        {"k": 5, "Role": "Headline (v1e)", "Method": "⭐ Embeddings (A, KMeans)", "Test Purity": "0.4744", "Test ARI": "0.1881", "Review Reduction": "99.17%"},
+        {"k": 5, "Role": "Ablation (v1)", "Method": "Ablation: Combined + Flow (C_w0.5, KMeans)", "Test Purity": "0.4661", "Test ARI": "0.1848", "Review Reduction": "99.17%"},
+        {"k": 10, "Role": "Baseline", "Method": "Baseline (Motion Energy)", "Test Purity": "0.3190", "Test ARI": "0.0191", "Review Reduction": "98.35%"},
+        {"k": 10, "Role": "Random", "Method": "Random Assignment (20 seeds)", "Test Purity": "0.2681 ± 0.010", "Test ARI": "0.0000 ± 0.002", "Review Reduction": "98.35%"},
+        {"k": 10, "Role": "Headline (v1e)", "Method": "⭐ Embeddings (A, KMeans) [DEPLOYED v1e]", "Test Purity": "0.5405", "Test ARI": "0.1814", "Review Reduction": "98.35%"},
+        {"k": 10, "Role": "Ablation (v1)", "Method": "Ablation: Combined + Flow (C_w0.5, KMeans) [v1]", "Test Purity": "0.5587", "Test ARI": "0.2126", "Review Reduction": "98.35%"},
+        {"k": 20, "Role": "Baseline", "Method": "Baseline (Motion Energy)", "Test Purity": "0.3355", "Test ARI": "0.0116", "Review Reduction": "96.69%"},
+        {"k": 20, "Role": "Random", "Method": "Random Assignment (20 seeds)", "Test Purity": "0.2988 ± 0.007", "Test ARI": "-0.0001 ± 0.001", "Review Reduction": "96.69%"},
+        {"k": 20, "Role": "Headline (v1e)", "Method": "⭐ Embeddings (A, KMeans)", "Test Purity": "0.5851", "Test ARI": "0.1391", "Review Reduction": "96.69%"},
+        {"k": 20, "Role": "Ablation (v1)", "Method": "Ablation: Combined + Flow (C_w0.5, KMeans)", "Test Purity": "0.6099", "Test ARI": "0.1527", "Review Reduction": "96.69%"},
+        {"k": 30, "Role": "Baseline", "Method": "Baseline (Motion Energy)", "Test Purity": "0.3686", "Test ARI": "0.0092", "Review Reduction": "95.04%"},
+        {"k": 30, "Role": "Random", "Method": "Random Assignment (20 seeds)", "Test Purity": "0.3202 ± 0.011", "Test ARI": "-0.0004 ± 0.001", "Review Reduction": "95.04%"},
+        {"k": 30, "Role": "Headline (v1e)", "Method": "⭐ Embeddings (A, KMeans)", "Test Purity": "0.6066", "Test ARI": "0.1310", "Review Reduction": "95.04%"},
+        {"k": 30, "Role": "Ablation (v1)", "Method": "Ablation: Combined + Flow (C_w0.5, KMeans)", "Test Purity": "0.6512", "Test ARI": "0.1498", "Review Reduction": "95.04%"},
     ]
     st.dataframe(pd.DataFrame(matched_k_data), use_container_width=True, hide_index=True)
 
     st.markdown("---")
 
-    # 3. Statistical Error Bars & Paired Bootstrap
+    # 3. Confusion Matrix & Per-Class Recall
+    st.markdown("### 3. Confusion Matrix & Per-Class Discovery (Discovered Clusters vs True Incident Types)")
+    st.caption("Distribution of the 605 held-out test segments across the 10 unsupervised activity groups.")
+    
+    # Load confusion matrix from JSON
+    stage10_json_path = ROOT / "data" / "stage10_v1e_headline_metrics.json"
+    if stage10_json_path.exists():
+        with open(stage10_json_path, "r", encoding="utf-8") as f_s10:
+            s10_data = json.load(f_s10)
+        conf_dict = s10_data.get("confusion_matrix", {})
+        if conf_dict:
+            df_disp_conf = pd.DataFrame(conf_dict)
+            st.dataframe(df_disp_conf, use_container_width=True)
+
+        st.markdown("#### Per-Class Separation & Dominant Clusters")
+        c_kpi1, c_kpi2, c_kpi3, c_kpi4, c_kpi5 = st.columns(5)
+        c_kpi1.metric("Abuse", "44.4%", "56 / 126 in Group 00")
+        c_kpi2.metric("Arson", "51.3%", "59 / 115 in Group 01")
+        c_kpi3.metric("Normal", "50.5%", "56 / 111 in Group 08")
+        c_kpi4.metric("Assault", "22.1%", "25 / 113 in Group 06")
+        c_kpi5.metric("Arrest", "20.7%", "29 / 140 in Group 06")
+
+    st.markdown("---")
+
+    # 4. Statistical Error Bars & Ablation Analysis
     col_eb1, col_eb2 = st.columns(2)
     with col_eb1:
-        st.markdown("### 3. Statistical Error Bars & CIs")
+        st.markdown("### 4. Statistical Validation: `models/v1e`")
         st.markdown("""
         - **KMeans Initialization Stability (10 Seeds)**:
-            * Purity: **0.5626 ± 0.0180**
-            * ARI: **0.2099 ± 0.0221**
-        - **95% Bootstrap CI over Test VIDEOS (1,000 Replicates)**:
-            * Purity 95% CI: **[0.5067, 0.6831]**
-            * ARI 95% CI: **[0.1458, 0.3730]**
-        - **Paired Bootstrap: Combined ($C_{w0.5}$) minus Embeddings ($A$) at $k=10$**:
-            * Purity Diff: mean = **+0.0065**, 95% CI: **[-0.0578, +0.0700]** *(Includes 0)*
-            * ARI Diff: mean = **+0.0234**, 95% CI: **[-0.0521, +0.1177]** *(Includes 0)*
-            * *Finding*: The gain of optical flow over embeddings alone is not statistically established at 95% confidence.
+            * Purity: **0.5357 ± 0.0289**
+            * ARI: **0.1808 ± 0.0246**
+        - **95% Bootstrap CI over Test VIDEOS (2,000 Replicates)**:
+            * Purity 95% CI: **[0.5055, 0.6759]**
+            * ARI 95% CI: **[0.1464, 0.3161]**
+        - **Anomaly-Only Separation (Normal Excluded)**:
+            * Test Purity: **0.5425**
+            * Test ARI: **0.1465** (vs 0.0001 Random Ref)
+            * *Conclusion*: Clusters genuinely partition distinct incident dynamics (Abuse, Arrest, Arson, Assault).
         """)
 
     with col_eb2:
-        st.markdown("### 4. Anomaly-Only & Unusualness Validation")
+        st.markdown("### 5. Ablation Analysis: Flow Does Not Help")
         st.markdown("""
-        - **Anomaly-Only Separation (Normal Excluded)**:
-            * Test Purity: **0.5223**
-            * Test ARI: **0.1179** (vs 0.0001 Random Ref)
-            * *Conclusion*: Clusters genuinely separate distinct incident types (Abuse, Arrest, Arson, Assault) rather than trivially splitting Normal vs Anomaly.
-        - **Unusualness Metric & Distance AUROC**:
-            * Normal-vs-Anomaly AUROC: **0.2579** (Inverted: Normal segments exhibit higher centroid dispersion than dense incident scuffles).
-            * Old Threshold (Train Normal): **26.2184**
-            * Recalibrated Threshold (Held-Out Test Normal): **31.3459**
-            * 5-Fold Video-Level CV Threshold: **28.0922 ± 1.8596**
+        - **Paired Bootstrap: Combined ($C_{w0.5}$) minus Embeddings ($A$) at $k=10$**:
+            * Purity Difference: mean = **+0.0065**, 95% CI: **[-0.0578, +0.0700]** *(Includes 0)*
+            * ARI Difference: mean = **+0.0234**, 95% CI: **[-0.0521, +0.1177]** *(Includes 0)*
+            * *Empirical Finding*: The incremental gain of optical flow over embeddings alone is not statistically significant at 95% confidence.
+            * *Latency Impact*: Optical flow adds ~0.85s compute per segment without establishing a statistically verifiable accuracy improvement. Hence, `models/v1e` is the designated production model.
         """)
 
     st.markdown("---")
 
-    # 5. Live Activity-Alert Smoke/Pilot Evaluation (Eval Only)
-    st.markdown("### 5. Live Activity-Alert Smoke/Pilot Evaluation (Eval Only)")
+    # 5. Motion-Triggered Clip Recorder Pilot Evaluation (Eval Only)
+    st.markdown("### 6. Motion-Triggered Clip Recorder Pilot Evaluation (Eval Only)")
     st.info(
-        "🛡️ **activity-alert smoke/pilot evaluation, 69 videos, not a validated incident detector.** "
-        "Alert rule: 8s window motion energy vs. rolling 10-minute baseline, 2-minute warm-up, "
-        "z-score threshold for 2 consecutive windows, 60s cooldown."
+        "🛡️ **Observed event recall is not distinguishable from random alerts at the same rate; "
+        "this feature is a recording/triage aid, not a validated detector.**"
     )
 
     stage4f_path = ROOT / "data" / "stage4f_evaluation_report.json"
+    stage4g_path = ROOT / "data" / "stage4g_evaluation_report.json"
+
     if stage4f_path.exists():
         with open(stage4f_path, "r", encoding="utf-8") as f_rep:
             s4f = json.load(f_rep)
@@ -970,24 +989,24 @@ with nav_tabs[4]:
         st.dataframe(pd.DataFrame(s4f_table_data), use_container_width=True, hide_index=True)
 
         # Stage 4g: Rigorous Controls & Ratios
-        st.markdown("#### 🔬 Stage 4g Controls: Random-Alert Benchmark, Inside/Outside Ratio & Pooled False-Alert Rates")
+        st.markdown("#### 🔬 Random-Alert Benchmark & Pooled False-Alert Rates")
         rc1, rc2, rc3 = st.columns(3)
         rc1.metric("Random Control Recall", "5.7%", "95% Interval: [0.0%, 19.0%] (1,000 runs)")
         rc2.metric("Inside / Outside Rate Ratio", "2.69x", "13.14 / hr inside vs 4.88 / hr outside")
-        rc3.metric("Pooled False-Alert Rate", "11.04 / active hr", "95% CI: [2.46, 20.97] (34 test vids)")
+        rc3.metric("Pooled False-Alert Rate", "11.04 / active hr", "95% CI: [2.12, 20.67] (34 test vids)")
 
         st.markdown("""
         - **Random-Alert Control (Poisson Simulation, 1,000 Runs, 60s cooldown)**:
           * Observed Detector Event Recall: **14.3%** (3/21 events; 95% CI: [0.0%, 29.2%])
-          * Random Control Expected Recall: **5.7%** (95% interval: **[0.0%, 19.0%]**) on full video; **2.9%** (95% interval: **[0.0%, 9.5%]**) post-warmup.
-          * *Finding*: The observed 14.3% detector recall falls squarely within the 95% interval of random chance, proving that activity alerts are not validated incident detections.
+          * Random Control Expected Recall: **5.7%** (95% interval: **[0.0%, 19.0%]**) on full video; **2.9%** (95% interval: **[0.0%, 9.5%]**) post-warmup stream.
+          * *Statistical Finding*: The observed 14.3% detector recall falls squarely within the 95% interval of random chance.
         - **Alert Rate Inside vs. Outside Events**:
-          * Inside Events: **13.14 alerts / hr** (95% CI: [0.00, 30.75]) across 0.228 h event footage (3 alerts).
-          * Outside Events: **4.88 alerts / hr** (95% CI: [0.00, 10.08]) across 0.615 h non-event footage (3 alerts).
-          * Event-to-Non-Event Rate Ratio: **2.69x** (95% bootstrap CI: [0.00, 13.91]).
+          * Inside Events: **13.14 alerts / hr** (95% CI: [0.00, 31.56]) across 0.228 h event footage (3 alerts).
+          * Outside Events: **4.88 alerts / hr** (95% CI: [0.00, 10.10]) across 0.615 h non-event footage (3 alerts).
+          * Event-to-Non-Event Rate Ratio: **2.69x** (95% bootstrap CI: [0.00, 14.74]).
         - **Pooled False-Alert Rate Per Active Hour**:
-          * Held-Out Test Pool (15 Test Normal + 19 Test Anomaly non-event parts = 34 videos): **11.04 alerts / active hr** (95% CI: [2.46, 20.97]).
-          * All-Video Pool (35 Train Normal + 15 Test Normal + 19 Test Anomaly = 69 videos): **7.00 alerts / active hr** (95% CI: [1.23, 13.99]).
+          * Held-Out Test Pool (15 Test Normal + 19 Test Anomaly non-event parts = 34 videos): **11.04 alerts / active hr** (95% CI: [2.12, 20.67]).
+          * All-Video Pool (35 Train Normal + 15 Test Normal + 19 Test Anomaly = 69 videos): **7.00 alerts / active hr** (95% CI: [1.27, 13.80]).
         """)
 
         lat = s4f.get("step4_latency", {})
@@ -1000,8 +1019,8 @@ with nav_tabs[4]:
 
     st.markdown("---")
 
-    # 6. Evaluation Plots
-    st.markdown("### 6. Evaluation Plots & Visual Curves")
+    # 7. Evaluation Plots
+    st.markdown("### 7. Evaluation Plots & Visual Curves")
     plot_purity = OUTPUTS_DIR / "purity_vs_k.png"
     plot_ari = OUTPUTS_DIR / "ari_vs_k.png"
     plot_overview = OUTPUTS_DIR / "clustering_evaluation_overview.png"

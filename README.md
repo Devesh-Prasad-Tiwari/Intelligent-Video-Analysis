@@ -107,10 +107,45 @@ python -m eval.evaluate
 
 Outputs:
 - `data/results.csv` (all 198 evaluated configurations across train/test/all)
-- `data/cluster_profiles.csv` (cluster profiles, camera diversity, and broad group flags)
-- `data/representatives.csv` (medoid segments for the chosen model)
-- `models/v1/model_bundle.joblib` (frozen calibrated model bundle)
+- `data/cluster_profiles.csv` (cluster profiles, camera diversity, and broad group flags from v1e)
+- `data/representatives.csv` (medoid segments for v1e)
+- `data/umap_2d.csv` (2D UMAP projection from v1e)
+- `models/v1e/model_bundle.joblib` (frozen production model bundle: Embeddings A, KMeans k=10)
 - `outputs/purity_vs_k.png`, `outputs/ari_vs_k.png`, `outputs/review_reduction_vs_k.png`, `outputs/clustering_evaluation_overview.png`
+
+#### Headline Results Table: `models/v1e` (`A_kmeans_k10`) on Held-Out Test Split
+
+| Metric | Score | Benchmark / Reference |
+|---|:---:|---|
+| **Test Cluster Purity** | **0.5405** | 95% Bootstrap CI: **[0.5055, 0.6759]** (vs 0.2314 Majority Ref, +30.9%) |
+| **Test Adjusted Rand Index (ARI)** | **0.1814** | 95% Bootstrap CI: **[0.1464, 0.3161]** (vs 0.0000 Random Ref) |
+| **Review Workload Reduction** | **98.35%** | 605 segments partitioned into 10 representative medoids |
+| **KMeans 10-Seed Stability** | — | Purity: **0.5357 ± 0.0289** \| ARI: **0.1808 ± 0.0246** |
+| **Anomaly-Only Separation** | — | Purity: **0.5425** \| ARI: **0.1465** (Normal excluded) |
+| **Single-Video Clusters** | **0 / 10** | Zero camera-collapsed clusters |
+
+#### Matched-$k$ Benchmark Comparison Table (Held-Out Test Split)
+
+| $k$ | Model Role | Method | Test Purity | Test ARI | Review Reduction |
+|:---:|---|---|:---:|:---:|:---:|
+| 5 | Baseline | Baseline (Motion Energy) | 0.2727 | 0.0159 | 99.17% |
+| 5 | Random | Random Assignment (20 seeds) | 0.2505 ± 0.010 | 0.0002 ± 0.002 | 99.17% |
+| 5 | Headline | ⭐ Embeddings (A, KMeans) | **0.4744** | **0.1881** | **99.17%** |
+| 5 | Ablation | Ablation: Combined + Flow ($C_{w0.5}$, KMeans) | 0.4661 | 0.1848 | 99.17% |
+| 10 | Baseline | Baseline (Motion Energy) | 0.3190 | 0.0191 | 98.35% |
+| 10 | Random | Random Assignment (20 seeds) | 0.2681 ± 0.010 | 0.0000 ± 0.002 | 98.35% |
+| **10** | **Headline** | **⭐ Embeddings (A, KMeans) [DEPLOYED v1e]** | **0.5405** | **0.1814** | **98.35%** |
+| 10 | Ablation | Ablation: Combined + Flow ($C_{w0.5}$, KMeans) [v1] | 0.5587 | 0.2126 | 98.35% |
+| 20 | Baseline | Baseline (Motion Energy) | 0.3355 | 0.0116 | 96.69% |
+| 20 | Random | Random Assignment (20 seeds) | 0.2988 ± 0.007 | -0.0001 ± 0.001 | 96.69% |
+| 20 | Headline | ⭐ Embeddings (A, KMeans) | **0.5851** | **0.1391** | **96.69%** |
+| 20 | Ablation | Ablation: Combined + Flow ($C_{w0.5}$, KMeans) | 0.6099 | 0.1527 | 96.69% |
+| 30 | Baseline | Baseline (Motion Energy) | 0.3686 | 0.0092 | 95.04% |
+| 30 | Random | Random Assignment (20 seeds) | 0.3202 ± 0.011 | -0.0004 ± 0.001 | 95.04% |
+| 30 | Headline | ⭐ Embeddings (A, KMeans) | **0.6066** | **0.1310** | **95.04%** |
+| 30 | Ablation | Ablation: Combined + Flow ($C_{w0.5}$, KMeans) | 0.6512 | 0.1498 | 95.04% |
+
+*Ablation note*: Paired bootstrap over test videos for Combined ($C_{w0.5}$) minus Embeddings ($A$) at $k=10$ shows a 95% CI of $[-0.0578, +0.0700]$ (purity) and $[-0.0521, +0.1177]$ (ARI). Because both intervals include zero, the incremental advantage of optical flow over visual embeddings alone is not statistically significant, while flow adds ~0.85s latency per segment. Therefore, `models/v1e` is the unified production model.
 
 ### Stage 6 — FastAPI Backend
 
@@ -151,9 +186,9 @@ Upload or select arbitrary surveillance video files, slice into 8s windows (50% 
 - Extracts key frame nearest to each window's visual mean embedding.
 - Outputs saved under `outputs/<upload_id>/` with downloadable clips and JSON summary.
 
-### Stage 9 — Live Real-Time Monitor
+### Stage 9 — Motion-Triggered Clip Recorder
 
-Continuous video ingestion (RTSP stream, hardware webcam, or 1x real-time simulation) with adaptive pacing and real-time alerts.
+Continuous video ingestion (RTSP stream, hardware webcam, or 1x real-time simulation) with adaptive pacing and real-time motion alerts.
 - **Ring Buffer**: Rolling 30-second circular frame buffer.
 - **Scoring Cadence**: Evaluates latest 8-second window every 4 seconds.
 - **Alert Rule**: Motion energy of latest 8s window vs. rolling 10-minute baseline (2-minute warm-up), triggering when motion z-score exceeds threshold for **2 consecutive windows**, backed by a **60-second cooldown**.
@@ -163,11 +198,11 @@ Continuous video ingestion (RTSP stream, hardware webcam, or 1x real-time simula
   - Real-time WebSocket event broadcast (`/ws/live`).
   - Telegram Bot alerts (`send_telegram_alert` with image and telemetry caption, token never logged).
 - **Adaptive Stride Management**: Continuously measures per-window inference latency (measured 0.88 s per window on CPU, well within the 4.0 s stride budget). If latency exceeds stride, automatically adapts to maintain real-time performance.
-- **Live UI Tab**: Integrated into Streamlit (`ui/app.py`), featuring live MJPEG feed (`/live/feed`), telemetry HUD, threshold sliders, and interactive alert log with acknowledgment buttons.
+- **Live UI Tab**: Integrated into Streamlit (`ui/app.py`), featuring live MJPEG feed (`/live/feed`), telemetry HUD, threshold sliders, and interactive motion alert log with acknowledgment buttons.
 
-### Stage 4f & 4g — Live Activity Alert Evaluation & Scientific Controls
+### Stage 4f & 4g — Motion-Triggered Clip Recorder Evaluation & Scientific Controls
 
-> **Notice**: Activity-alert smoke/pilot evaluation, 69 videos (35 Train Normal, 15 Test Normal, 19 Annotated Anomaly), not a validated incident detector. Alerts indicate unusually high motion energy relative to this camera's rolling 10-minute baseline (2-minute warm-up, 2 consecutive windows, 60s cooldown).
+> **Notice**: Observed event recall is not distinguishable from random alerts at the same rate; this feature is a recording/triage aid, not a validated detector. Motion alerts indicate unusually high motion energy relative to this camera's rolling 10-minute baseline (2-minute warm-up, 2 consecutive windows, 60s cooldown).
 
 #### 1. Threshold Sweep on TRAIN-Split Normal Videos (35 videos, 0.837 h total, 0.262 h active monitored)
 Lowest threshold achieving false-alert rate $\le 2.0$ / hr is **$z = 3.0$** ($0.00$ / hr on active hours; on total hours, $z = 2.8$ yields $1.20$ / hr, while $z = 3.0$ yields $0.00$ / hr).

@@ -1,29 +1,46 @@
+# Pinned Requirements for SIH26187 (Tested on Python 3.14.6 x64, Windows)
+
 # Core scientific stack
-numpy>=2.0
-pandas>=2.0
-scipy>=1.11
-scikit-learn>=1.4
+numpy==2.5.3
+pandas==3.0.5
+scipy==1.18.1
+scikit-learn==1.8.0
+joblib==1.6.0
 
-# Video processing
-opencv-python-headless>=4.9
+# Deep learning & visual representations (Stage 3b, Stage 8, Stage 9, Stage 10)
+torch==2.15.0
+torchvision==0.29.2
+open_clip_torch==3.3.0
 
-# Progress bars
-tqdm>=4.66
+# Video and image processing
+opencv-python-headless==5.0.0.93
+Pillow==13.0.0
+imageio-ffmpeg==0.8.0
 
-# Clustering (Stage 4)
-hdbscan>=0.8.38
-umap-learn>=0.5.6
+# Unsupervised clustering and dimensionality reduction (Stage 4, Stage 7)
+hdbscan==0.8.44
+umap-learn==0.5.12
 
-# API (Stage 6)
-fastapi>=0.110
-uvicorn[standard]>=0.29
-sqlalchemy>=2.0
-httpx>=0.27
+# Backend API server & database (Stage 6)
+fastapi==0.141.1
+uvicorn==0.53.0
+starlette==1.6.0
+sqlalchemy==2.0.53
+python-multipart==0.0.32
+websockets==16.1.1
+httpx==0.28.1
+python-dotenv==1.2.3
+requests==2.34.2
 
-# Review UI (Stage 7)
-streamlit>=1.35
+# Interactive reviewer workstation (Stage 7)
+streamlit==1.66.1
 
-# Visualization (Stage 5)
-matplotlib>=3.8
-seaborn>=0.13
-Pillow>=10.0
+# Scientific evaluation & plotting (Stage 5)
+matplotlib==3.11.2
+seaborn==0.13.2
+tqdm==4.70.1
+
+# Testing & automated browser capture
+pytest==9.1.1
+selenium==4.52.0
+webdriver-manager==4.1.2
