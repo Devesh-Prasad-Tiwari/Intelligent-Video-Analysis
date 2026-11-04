@@ -1,0 +1,278 @@
+# Scene Structure Discovery in Border Surveillance Footage
+
+**SIH26187 — Ministry of Home Affairs**
+
+Unsupervised grouping of CCTV segments by activity signature so a reviewer sees
+one representative clip per group instead of reviewing every recording individually.
+Labels are used for **evaluation only** — never for training, feature learning, or
+clustering.
+
+> **Dataset**: UCF-Crime (Sultani et al., "Real-world Anomaly Detection in
+> Surveillance Videos", CVPR 2018). Public research dataset.  
+> This project uses 4 anomaly categories (Abuse, Arrest, Arson, Assault) plus
+> Normal videos — all already downloaded.
+
+---
+
+## Project layout
+
+```
+sih26187/
+├── data/
+│   ├── loader.py          # Stage 1 – manifest + segments
+│   ├── manifest.csv       # generated
+│   ├── segments.csv       # generated
+│   └── features/          # cached feature matrices (Stage 3)
+├── features/
+│   ├── motion_energy.py   # Stage 2 – baseline
+│   ├── optical_flow.py    # Stage 3a – flow histograms
+│   └── embeddings.py      # Stage 3b – CLIP/ViT embeddings
+├── clustering/
+│   └── cluster.py         # Stage 4 – KMeans / Agglo / HDBSCAN
+├── eval/
+│   ├── metrics.py         # purity, ARI, review_reduction
+│   ├── test_metrics.py    # metric unit tests
+│   ├── test_clustering.py # Stage 4 unit tests (train-only fitting, medoids)
+│   └── evaluate.py        # Stage 4/5 – grid search, plots, camera-bias
+├── api/
+│   └── main.py            # Stage 6 – FastAPI backend & SQLite review storage
+├── ui/
+│   └── app.py             # Stage 7 – Streamlit reviewer UI & UMAP map
+├── models/
+│   ├── chosen_model.joblib
+│   ├── v1/                # Frozen Stage 4/5 model bundle (Combined C_w0.5)
+│   └── v1e/               # Frozen Stage 4d model bundle (Embeddings only A)
+├── requirements.txt
+└── README.md
+```
+
+---
+
+## Run commands (per stage)
+
+### Stage 1 — Data: build manifest & segments
+
+```powershell
+python -m data.loader
+# Re-scan (force refresh):
+python -m data.loader --force
+```
+
+Outputs: `data/manifest.csv`, `data/segments.csv`
+
+### Stage 2 — Baseline: motion energy
+
+```powershell
+python -m features.motion_energy
+# Force recompute:
+python -m features.motion_energy --force
+```
+
+Output: `data/features/motion_energy.csv`
+
+### Stage 3 — Features
+
+```powershell
+python -m features.optical_flow
+python -m features.embeddings
+```
+
+Outputs: `data/features/optical_flow.npz`, `data/features/embeddings.npz`
+
+### Unit tests
+
+```powershell
+# Metric calculation tests:
+python eval/test_metrics.py
+# Stage 4 train-only fitting, nearest centroid, & camera bias tests:
+python eval/test_clustering.py
+# Or run all with pytest:
+python -m pytest eval/ -v
+```
+
+### Stage 4 — Clustering & Evaluation
+
+Run individual clustering configuration:
+```powershell
+python -m clustering.cluster --features A --method kmeans --k 10
+python -m clustering.cluster --features C_w0.5 --method kmeans --k 30
+python -m clustering.cluster --features B_log1p --method agglomerative --k 15
+python -m clustering.cluster --features A --method hdbscan --min_cluster_size 15
+```
+
+Run full Stage 4 evaluation grid search, camera-bias analysis, baseline comparison, and plot generation:
+```powershell
+python -m eval.evaluate
+```
+
+Outputs:
+- `data/results.csv` (all 198 evaluated configurations across train/test/all)
+- `data/cluster_profiles.csv` (cluster profiles, camera diversity, and broad group flags)
+- `data/representatives.csv` (medoid segments for the chosen model)
+- `models/v1/model_bundle.joblib` (frozen calibrated model bundle)
+- `outputs/purity_vs_k.png`, `outputs/ari_vs_k.png`, `outputs/review_reduction_vs_k.png`, `outputs/clustering_evaluation_overview.png`
+
+### Stage 6 — FastAPI Backend
+
+Launch the REST API server:
+```powershell
+uvicorn api.main:app --host 127.0.0.1 --port 8000 --reload
+```
+
+Interactive OpenAPI docs: `http://127.0.0.1:8000/docs`
+
+Key endpoints:
+- `GET /groups`: list all discovered activity groups (purity-free reviewer view)
+- `GET /groups/{id}/representative`: metadata and video playback bounds for representative clip
+- `GET /groups/{id}/members`: list member clips in group
+- `POST /groups/{id}/split`: re-cluster broad groups into 2–4 subgroups (Ward linkage)
+- `POST /reviews`: record reviewer action (relevant, irrelevant, flag_unusual, rename) in SQLite
+- `GET /reviews`: review history log
+- `GET /metrics`: complete scientific evaluation report (purity, ARI, error bars, CIs, limitations)
+
+### Stage 7 — Streamlit Reviewer UI
+
+Launch the interactive reviewer workstation:
+```powershell
+streamlit run ui/app.py
+```
+
+UI Features:
+- **Purity-Free Review View**: One representative clip per group with video player, size, camera spread, and member lists.
+- **Reviewer Action Buttons**: Mark Relevant, Mark Irrelevant, Flag Unusual, or Rename Group.
+- **Dynamic Sub-Clustering**: "Split this group" button for broad groups (>25% footage).
+- **Interactive UMAP Scatter**: 2D projection of surveillance clips with medoid markers.
+- **Dedicated Metrics & Limitations Tab**: Ground truth benchmark tables, error bars, bootstrap CIs, and failure modes.
+
+### Stage 8 — Upload Analysis Pipeline (`POST /analyze`)
+
+Upload or select arbitrary surveillance video files, slice into 8s windows (50% overlap), extract visual embeddings with CLIP ViT-B/32, predict cluster groups with models/v1e, rank windows by within-video motion energy percentile ("most active windows"), and cut merged continuous video clips per group using FFmpeg (H.264, yuv420p, faststart).
+- Cuts merged continuous video clips per activity group using FFmpeg.
+- Extracts key frame nearest to each window's visual mean embedding.
+- Outputs saved under `outputs/<upload_id>/` with downloadable clips and JSON summary.
+
+### Stage 9 — Live Real-Time Monitor
+
+Continuous video ingestion (RTSP stream, hardware webcam, or 1x real-time simulation) with adaptive pacing and real-time alerts.
+- **Ring Buffer**: Rolling 30-second circular frame buffer.
+- **Scoring Cadence**: Evaluates latest 8-second window every 4 seconds.
+- **Alert Rule**: Motion energy of latest 8s window vs. rolling 10-minute baseline (2-minute warm-up), triggering when motion z-score exceeds threshold for **2 consecutive windows**, backed by a **60-second cooldown**.
+- **Incident Capture**: Automatically extracts $\pm 10$ s video clips encoded with FFmpeg as H.264/yuv420p/+faststart for native browser playback (`outputs/alerts/<timestamp>_<cam>_alert.mp4`) and high-res key thumbnails.
+- **Notification & Logging**:
+  - SQLite persistence (`alerts` table in `data/reviews.db`).
+  - Real-time WebSocket event broadcast (`/ws/live`).
+  - Telegram Bot alerts (`send_telegram_alert` with image and telemetry caption, token never logged).
+- **Adaptive Stride Management**: Continuously measures per-window inference latency (measured 0.88 s per window on CPU, well within the 4.0 s stride budget). If latency exceeds stride, automatically adapts to maintain real-time performance.
+- **Live UI Tab**: Integrated into Streamlit (`ui/app.py`), featuring live MJPEG feed (`/live/feed`), telemetry HUD, threshold sliders, and interactive alert log with acknowledgment buttons.
+
+### Stage 4f & 4g — Live Activity Alert Evaluation & Scientific Controls
+
+> **Notice**: Activity-alert smoke/pilot evaluation, 69 videos (35 Train Normal, 15 Test Normal, 19 Annotated Anomaly), not a validated incident detector. Alerts indicate unusually high motion energy relative to this camera's rolling 10-minute baseline (2-minute warm-up, 2 consecutive windows, 60s cooldown).
+
+#### 1. Threshold Sweep on TRAIN-Split Normal Videos (35 videos, 0.837 h total, 0.262 h active monitored)
+Lowest threshold achieving false-alert rate $\le 2.0$ / hr is **$z = 3.0$** ($0.00$ / hr on active hours; on total hours, $z = 2.8$ yields $1.20$ / hr, while $z = 3.0$ yields $0.00$ / hr).
+
+| Threshold $z$ | Total Alerts | Active Monitored Time (hr) | Rate / Active hr | Total Video Time (hr) | Rate / Total hr |
+|:---:|:---:|:---:|:---:|:---:|:---:|
+| 1.5 – 2.0 | 5 | 0.262 | 19.11 | 0.837 | 5.98 |
+| 2.1 – 2.2 | 4 | 0.262 | 15.29 | 0.837 | 4.78 |
+| 2.3 – 2.5 | 3 | 0.262 | 11.47 | 0.837 | 3.59 |
+| 2.6 – 2.7 | 2 | 0.262 | 7.64 | 0.837 | 2.39 |
+| 2.8 – 2.9 | 1 | 0.262 | 3.82 | 0.837 | 1.20 |
+| **3.0 – 4.0** | **0** | **0.262** | **0.00** | **0.837** | **0.00** |
+
+#### 2. Evaluation at Fixed Threshold $z = 3.0$ (95% Bootstrap CIs over Videos)
+
+| Split / Subset | Videos | Total Hours | Non-Event Hours | Events | Event Recall (95% CI) | Alerts / Non-Event hr (95% CI) | Median Detection Delay (95% CI) |
+|---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| **Test Normal** | 15 | 0.515 | 0.181 (active) | — | — | 11.07 / hr [0.00, 26.83] *(3.89 / total hr)* | — |
+| **Test Anomaly (Overall)** | 19 | 0.843 | 0.615 | 21 | **14.3%** [0.0%, 29.2%] | **4.88 / hr** [0.00, 10.08] | **53.0 s** [19.3 s, 53.0 s] |
+| ├─ **Arson** ($N \ge 3$) | 9 | 0.258 | 0.183 | 10 | **20.0%** [0.0%, 50.0%] | 5.47 / hr [0.00, 10.12] | 53.0 s [53.0 s, 53.0 s] |
+| ├─ **Arrest** ($N \ge 3$) | 5 | 0.311 | 0.239 | 5 | **0.0%** [0.0%, 0.0%] | 8.37 / hr [0.00, 15.16] | N/A |
+| ├─ **Assault** ($N \ge 3$) | 3 | 0.246 | 0.167 | 4 | **25.0%** [0.0%, 50.0%] | **0.00 / hr** [0.00, 0.00] | 19.3 s [19.3 s, 19.3 s] |
+| └─ *Abuse* ($N=2 < 3$) | 2 | 0.027 | 0.026 | 2 | 0.0% [0.0%, 0.0%] | 0.00 / hr [0.00, 0.00] | N/A |
+
+*Note: Abuse has $N=2$ videos ($< 3$ threshold for standalone class reporting), included in the overall total.*
+
+#### 3. Stage 4g Controls: Random-Alert Control, Inside/Outside Ratio & Pooled False-Alert Rates
+
+- **Random-Alert Control (Poisson Simulation, 1,000 Runs, 60s cooldown)**:
+  - **Observed Detector Event Recall**: **14.3%** (3/21 events; 95% CI: [0.0%, 29.2%])
+  - **Random Control Expected Recall (Full Video $[0, T]$)**: **5.7%** (95% interval: **[0.0%, 19.0%]**)
+  - **Random Control Expected Recall (Post-Warmup Stream $[120, T]$)**: **2.9%** (95% interval: **[0.0%, 9.5%]**)
+  - *Finding*: Observed 14.3% event recall falls squarely within the 95% interval of random false-alarm chance, confirming that high motion energy is not a validated detector of incidents.
+- **Alert Rate Inside vs. Outside Annotated Events**:
+  - **Inside Events**: **13.14 alerts / hr** (95% bootstrap CI: [0.00, 30.75]) across 0.228 h of incident footage (3 alerts).
+  - **Outside Events**: **4.88 alerts / hr** (95% bootstrap CI: [0.00, 10.08]) across 0.615 h of non-incident footage (3 alerts).
+  - **Event-to-Non-Event Alert Ratio**: **2.69x** (95% bootstrap CI: [0.00, 13.91]).
+  - *(Active post-warmup basis: 25.28 / hr inside vs 11.02 / hr outside, ratio 2.29x [0.00, 15.89]).*
+- **Pooled False-Alert Rate Per Active Hour**:
+  - **Held-Out Test Pool (34 videos: 15 Test Normal + 19 Test Anomaly non-event parts)**:
+    * Total false alerts: 5 alerts across 0.4530 active hours (1,630.9 s).
+    * **Rate / Active Hour**: **11.04 alerts / active hr** (95% bootstrap CI: **[2.46, 20.97]**) *(4.43 / total hr [0.94, 8.02])*.
+  - **All-Video Pool (69 videos: 35 Train Normal + 15 Test Normal + 19 Test Anomaly non-event parts)**:
+    * Total false alerts: 5 alerts across 0.7147 active hours (2,572.8 s).
+    * **Rate / Active Hour**: **7.00 alerts / active hr** (95% bootstrap CI: **[1.23, 13.99]**) *(2.54 / total hr [0.48, 4.99])*.
+
+#### 4. Single-Window End-to-End Latency Benchmark (Median over 30 Windows on CPU)
+- **Decode (8 frames from disk)**: 0.216 s
+- **CLIP ViT-B/32 Inference**: 0.645 s
+- **StandardScaler**: < 0.001 s
+- **KMeans Assignment ($k=10$)**: < 0.001 s
+- **Total Latency**: **0.880 s** per window (Mean: 0.916 s, Std: 0.218 s).
+- **Difference from earlier 0.56 s/segment benchmark**: The earlier 0.56 s/segment benchmark ran offline with batched processing (`batch_size=64`), where CPU SIMD vectorization and frame prefetching amortized overhead across segments. In contrast, the live path evaluates individual single 8s windows unbatched (batch size = 1, 8 frames), incurring ~0.65s unbatched PyTorch CLIP inference plus frame seek decoding from video containers. During live in-memory camera ingestion via `LiveMonitor`, frames are pushed directly from the ring buffer, bypassing container seek overhead.
+
+#### 5. Credential & Log Security Audit
+- Audited `logs/`, `outputs/`, and version control: 0 occurrences of Telegram bot credentials or tokens found.
+
+---
+
+## Segmentation rules
+
+| Parameter         | Value                                  |
+|-------------------|----------------------------------------|
+| Segment length    | 8 s (30 fps default → 240 frames)     |
+| Minimum segment   | 4 s (120 frames); shorter tails dropped|
+| Max segments/video| 10 (evenly spaced if video is longer) |
+| Split             | 70 % train / 30 % test, video-level   |
+| Stratification    | by label, seed 42                      |
+| Official lists    | UCF-Crime train/test used when matched |
+
+---
+
+## Limitations & Failure Modes
+
+- **Label noise lowers the metrics**: Labels are assigned at the video level, so
+  segments with no visible event inherit the category. This label noise caps purity
+  and ARI, making reported evaluation metrics conservative lower bounds on true clustering performance.
+- **Scene appearance may raise the metrics**: Deep visual embeddings (CLIP) capture semantic
+  activity signatures but may also group segments by static background, room geometry, or lighting
+  rather than pure incident dynamics.
+- **Optical flow's gain is not statistically established**: Paired bootstrap over test videos
+  for Combined ($C_{w0.5}$) vs Embeddings alone ($A$) at $k=10$ shows a 95% CI of
+  $[-0.0578, +0.0700]$ for purity and $[-0.0521, +0.1177]$ for ARI. Because both intervals
+  include zero, the incremental advantage of optical flow over embeddings alone is not statistically significant,
+  while flow adds ~0.85s compute latency per segment.
+- **Assault and Arrest are weakly separated**: Both categories frequently depict close physical
+  human interactions and scuffles in surveillance scenes, leading to mutual confusion across clusters.
+- **Inverted cross-video unusualness (observed)**: Distance to nearest cluster centroid yields an
+  inverted AUROC of 0.2579 for Normal-vs-anomaly detection on held-out test data, with Normal segments
+  having higher mean distance (24.10) to cluster centroids than anomaly categories (20.17–23.25).
+- **Within-video unusualness used for ranking only**: Within-video appearance scores (cosine distance to video median embedding, mean distance to non-adjacent windows) have mean AUROCs below 0.5 (0.36–0.40), but their 95% bootstrap CIs include 0.5, indicating they are not significantly different from chance. Within-video motion z-score reaches 0.60 (Assault: 0.79) but its CI also includes 0.5. Under our fixed decision rule (mean AUROC $\ge 0.65$ and CI excluding 0.5), these scores cannot be used as automated alerts and are presented strictly as within-video rankings ("most different from the rest of this video").
+- **Only 4 anomaly categories available locally**: Abuse, Arrest, Arson, Assault
+  (50 videos each) plus 50 Normal videos — a small subset of the full UCF-Crime dataset.
+- **CPU-only environment**: GPU acceleration falls back to batched CPU; runtime scales with dataset size.
+
+---
+
+## Citation
+
+```
+@inproceedings{sultani2018real,
+  title     = {Real-world Anomaly Detection in Surveillance Videos},
+  author    = {Sultani, Waqas and Chen, Chen and Shah, Mubarak},
+  booktitle = {Proceedings of the IEEE Conference on Computer Vision
+               and Pattern Recognition (CVPR)},
+  year      = {2018}
+}
+```

@@ -1,0 +1,37 @@
+# Environment and secrets
+.env
+*.env
+.env.*
+*token*
+*secret*
+
+# Data, Models, and Outputs
+data/
+models/
+outputs/
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.pyd
+
+# Machine learning models / caches
+*.joblib
+*.npz
+*.pkl
+
+# Logs and runtime outputs
+*.log
+logs/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# OS specific
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+.DS_Store
+
