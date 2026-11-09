@@ -5,6 +5,7 @@
  */
 
 import { renderReviewPage, handleReviewKeyboardShortcut } from './pages/review.js';
+import { renderMetricsPage } from './pages/metrics.js';
 
 // Application State
 const state = {
@@ -17,7 +18,7 @@ const state = {
 // Toast Notification System (Safe with textContent)
 // ─────────────────────────────────────────────────────────────────────────────
 
-export function showToast(message, type = 'info', durationMs = 4000) {
+export function showToast(message, type = 'info', durationMs = 4000, action = null) {
   const container = document.getElementById('toast-container');
   if (!container) return;
 
@@ -28,13 +29,34 @@ export function showToast(message, type = 'info', durationMs = 4000) {
   msgSpan.className = 'toast-message';
   msgSpan.textContent = message; // Safe against XSS
 
+  toast.appendChild(msgSpan);
+
+  if (action && action.label && action.onClick) {
+    const actionBtn = document.createElement('button');
+    actionBtn.className = 'btn-icon';
+    actionBtn.style.padding = '0.2rem 0.6rem';
+    actionBtn.style.fontSize = '0.78rem';
+    actionBtn.style.fontWeight = 'bold';
+    actionBtn.style.color = 'var(--color-cyan)';
+    actionBtn.style.border = '1px solid var(--color-cyan)';
+    actionBtn.style.borderRadius = 'var(--radius-xs)';
+    actionBtn.style.marginLeft = '0.5rem';
+    actionBtn.style.cursor = 'pointer';
+    actionBtn.textContent = action.label;
+    actionBtn.onclick = (ev) => {
+      ev.stopPropagation();
+      action.onClick();
+      dismissToast(toast);
+    };
+    toast.appendChild(actionBtn);
+  }
+
   const closeBtn = document.createElement('button');
   closeBtn.className = 'toast-close';
   closeBtn.innerHTML = '&times;';
   closeBtn.setAttribute('aria-label', 'Close toast');
   closeBtn.onclick = () => dismissToast(toast);
 
-  toast.appendChild(msgSpan);
   toast.appendChild(closeBtn);
   container.appendChild(toast);
 
@@ -78,6 +100,7 @@ function initTheme() {
       const nextTheme = state.theme === 'dark' ? 'light' : 'dark';
       applyTheme(nextTheme);
       showToast(`Switched to ${nextTheme} theme`, 'info', 2000);
+      handleRoute();
     });
   }
 }
@@ -173,6 +196,8 @@ function handleRoute() {
 
   if (hash === 'review') {
     renderReviewPage(appContainer);
+  } else if (hash === 'metrics') {
+    renderMetricsPage(appContainer);
   } else {
     // Placeholder for pages to be built in subsequent steps
     renderPlaceholder(appContainer, hash);
@@ -229,29 +254,38 @@ function initKeyboardShortcuts() {
   }
 
   window.addEventListener('keydown', (e) => {
-    // If typing in input or textarea, don't trigger hotkeys
     const target = e.target;
-    const isInput = target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable;
+    // Shortcuts must be disabled when focus is in an input, textarea, select or contenteditable element
+    const isInput =
+      target.tagName === 'INPUT' ||
+      target.tagName === 'TEXTAREA' ||
+      target.tagName === 'SELECT' ||
+      target.isContentEditable;
+
+    // Shortcuts must be disabled when a modal is open
+    const isModalOpen = Boolean(
+      (modal && modal.style.display === 'flex') ||
+      document.querySelector('.modal-backdrop:not([style*="display: none"])')
+    );
 
     if (e.key === 'Escape') {
       closeModal();
       return;
     }
 
-    if (e.key === '?' && !isInput) {
-      e.preventDefault();
-      if (modal && modal.style.display === 'flex') {
-        closeModal();
-      } else {
-        openModal();
-      }
+    // Block all shortcuts J/K/R/I/F/? if in input/select or if modal is open
+    if (isInput || isModalOpen) {
       return;
     }
 
-    if (!isInput) {
-      if (state.currentRoute === 'review') {
-        handleReviewKeyboardShortcut(e);
-      }
+    if (e.key === '?' || (e.shiftKey && e.key === '/')) {
+      e.preventDefault();
+      openModal();
+      return;
+    }
+
+    if (state.currentRoute === 'review') {
+      handleReviewKeyboardShortcut(e);
     }
   });
 }
@@ -269,3 +303,4 @@ window.addEventListener('DOMContentLoaded', () => {
   window.addEventListener('hashchange', handleRoute);
   handleRoute();
 });
+

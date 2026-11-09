@@ -57,7 +57,7 @@ export async function renderReviewPage(container) {
           <button class="filter-btn" data-filter="unreviewed">Unreviewed</button>
           <button class="filter-btn" data-filter="relevant">Relevant</button>
           <button class="filter-btn" data-filter="irrelevant">Irrelevant</button>
-          <button class="filter-btn" data-filter="flag_unusual">Flagged</button>
+          <button class="filter-btn" data-filter="flag_followup">Flag for follow-up</button>
         </div>
 
         <!-- Cards Container -->
@@ -156,7 +156,7 @@ function renderGroupCards() {
       unreviewed: 'Unreviewed',
       relevant: 'Relevant',
       irrelevant: 'Irrelevant',
-      flag_unusual: 'Flagged',
+      flag_followup: 'Flag for follow-up',
       rename: 'Renamed',
     };
 
@@ -300,9 +300,9 @@ async function renderDetailWorkspace() {
               <input type="radio" name="review_action" value="irrelevant" ${rev.action === 'irrelevant' ? 'checked' : ''}>
               <span>❌ Irrelevant</span>
             </label>
-            <label class="action-option-label ${rev.action === 'flag_unusual' ? 'selected' : ''}">
-              <input type="radio" name="review_action" value="flag_unusual" ${rev.action === 'flag_unusual' ? 'checked' : ''}>
-              <span>⚠️ Flag Unusual</span>
+            <label class="action-option-label ${rev.action === 'flag_followup' ? 'selected' : ''}">
+              <input type="radio" name="review_action" value="flag_followup" ${rev.action === 'flag_followup' ? 'checked' : ''}>
+              <span>⚠️ Flag for follow-up</span>
             </label>
             <label class="action-option-label ${rev.action === 'rename' ? 'selected' : ''}">
               <input type="radio" name="review_action" value="rename" ${rev.action === 'rename' ? 'checked' : ''}>
@@ -338,7 +338,8 @@ async function renderDetailWorkspace() {
             <span>Broad Activity Group Partitioning</span>
           </div>
           <p class="split-desc">
-            This activity group accounts for <strong>${group.pct_of_dataset.toFixed(1)}%</strong> of all surveillance footage.
+            <strong>Broad group rule:</strong> Any cluster containing > 25.0% of all surveillance segments in the dataset.
+            This group accounts for <strong>${group.pct_of_dataset.toFixed(1)}%</strong> (${group.size} segments) of total footage.
             Re-cluster this group into 2–4 coherent sub-patterns using Agglomerative Clustering (Ward linkage).
           </p>
           <div class="split-controls">
@@ -375,11 +376,10 @@ async function renderDetailWorkspace() {
                 <th>Camera ID</th>
                 <th>Time Window</th>
                 <th>Centroid Distance</th>
-                <th>Status</th>
               </tr>
             </thead>
             <tbody id="members-table-body">
-              <tr><td colspan="5" style="text-align: center; color: var(--text-muted); padding: 1.5rem;">Loading member clips...</td></tr>
+              <tr><td colspan="4" style="text-align: center; color: var(--text-muted); padding: 1.5rem;">Loading member clips...</td></tr>
             </tbody>
           </table>
         </div>
@@ -606,8 +606,7 @@ function renderMembersTable(tbody, members) {
       <td class="mono" style="color: var(--color-cyan); font-weight: 500;">${m.segment_id}</td>
       <td class="mono">${m.video_id}</td>
       <td class="mono">${m.start_sec}s – ${m.end_sec}s</td>
-      <td class="mono">${m.distance_to_centroid.toFixed(3)}</td>
-      <td>${m.is_unusual ? '<span class="status-pill flag_unusual" style="font-size: 0.68rem;">High Dist</span>' : '<span style="color: var(--text-muted);">Normal</span>'}</td>
+      <td class="mono">${m.distance_to_centroid.toFixed(4)}</td>
     `;
 
     tr.addEventListener('click', () => {
@@ -658,19 +657,98 @@ export function handleReviewKeyboardShortcut(e) {
     e.preventDefault();
     triggerQuickAction('irrelevant');
   } else if (key === 'F') {
-    // Flag unusual shortcut
+    // Flag for follow-up shortcut
     e.preventDefault();
-    triggerQuickAction('flag_unusual');
+    triggerQuickAction('flag_followup');
   }
 }
 
-function triggerQuickAction(actionName) {
+async function triggerQuickAction(actionName) {
+  const group = reviewState.groups.find((g) => g.group_id === reviewState.selectedGroupId);
+  if (!group) return;
+
+  // Snapshot previous state to enable full 5 s undo restoration
+  const prevSnapshot = {
+    action: (group.review && group.review.action) || 'unreviewed',
+    custom_name: (group.review && group.review.custom_name) || '',
+    notes: (group.review && group.review.notes) || '',
+    display_name: group.display_name,
+  };
+
   const radio = document.querySelector(`input[name="review_action"][value="${actionName}"]`);
   if (radio) {
     radio.checked = true;
     document.querySelectorAll('.action-option-label').forEach((lbl) => lbl.classList.remove('selected'));
     radio.closest('.action-option-label').classList.add('selected');
-    const saveBtn = document.getElementById('btn-save-review');
-    if (saveBtn) saveBtn.click();
+  }
+
+  const actionLabelsMap = {
+    relevant: 'Relevant',
+    irrelevant: 'Irrelevant',
+    flag_followup: 'Flag for follow-up',
+  };
+
+  try {
+    const res = await fetch('/api/reviews', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        group_id: group.group_id,
+        action: actionName,
+        custom_name: prevSnapshot.custom_name || null,
+        notes: prevSnapshot.notes || null,
+      }),
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+
+    group.review = {
+      action: actionName,
+      custom_name: prevSnapshot.custom_name || null,
+      notes: prevSnapshot.notes || null,
+      timestamp: new Date().toISOString(),
+    };
+
+    updateHeaderStats();
+    renderGroupCards();
+    await renderDetailWorkspace();
+
+    showToast(
+      `Group ${String(group.group_id).padStart(2, '0')} marked as ${actionLabelsMap[actionName] || actionName}`,
+      'info',
+      5000,
+      {
+        label: 'Undo',
+        onClick: async () => {
+          try {
+            await fetch('/api/reviews', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                group_id: group.group_id,
+                action: prevSnapshot.action,
+                custom_name: prevSnapshot.custom_name || null,
+                notes: prevSnapshot.notes || null,
+              }),
+            });
+            group.review = {
+              action: prevSnapshot.action,
+              custom_name: prevSnapshot.custom_name || null,
+              notes: prevSnapshot.notes || null,
+              timestamp: new Date().toISOString(),
+            };
+            group.display_name = prevSnapshot.display_name;
+            updateHeaderStats();
+            renderGroupCards();
+            await renderDetailWorkspace();
+            showToast(`Restored Group ${String(group.group_id).padStart(2, '0')} previous decision`, 'info', 3000);
+          } catch (err) {
+            showToast(`Undo failed: ${err.message}`, 'error');
+          }
+        },
+      }
+    );
+  } catch (err) {
+    showToast(`Quick action failed: ${err.message}`, 'error');
   }
 }
+

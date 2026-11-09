@@ -9,7 +9,7 @@ Endpoints:
   - GET  /groups/{id}/members        : Member segments belonging to group
   - GET  /metrics                    : Comprehensive model evaluation metrics, benchmark comparison, & limitations
   - POST /groups/{id}/split          : Sub-cluster broad group into 2-4 subgroups with Agglomerative clustering
-  - POST /reviews                    : Record reviewer action (relevant, irrelevant, flag_unusual, rename) in SQLite
+  - POST /reviews                    : Record reviewer action (relevant, irrelevant, flag_followup, rename) in SQLite
   - GET  /reviews                    : Fetch review history
   - GET  /videos/{video_id}/stream   : Stream video file for playback
 
@@ -96,6 +96,8 @@ def init_db() -> None:
                 timestamp TEXT NOT NULL
             )
         """)
+        # Automatic migration: migrate legacy 'flag_unusual' to 'flag_followup'
+        conn.execute("UPDATE reviews SET action = 'flag_followup' WHERE action = 'flag_unusual'")
         conn.execute("""
             CREATE TABLE IF NOT EXISTS subgroups (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -251,7 +253,7 @@ startup_event()
 
 class ReviewActionRequest(BaseModel):
     group_id: int
-    action: str = Field(..., description="'relevant', 'irrelevant', 'flag_unusual', or 'rename'")
+    action: str = Field(..., description="'relevant', 'irrelevant', 'flag_followup', or 'rename'")
     custom_name: Optional[str] = None
     notes: Optional[str] = None
 
@@ -401,7 +403,6 @@ def get_umap_data():
             "umap_x": float(row["x"]),
             "umap_y": float(row["y"]),
             "is_representative": bool(row.get("is_representative", False)),
-            "is_unusual": bool(row.get("is_unusual", False)),
             "distance_to_centroid": round(float(row.get("distance_to_centroid", 0.0)), 4),
         })
     return {"total_points": len(records), "points": records}
@@ -445,8 +446,6 @@ def get_group_representative(group_id: int):
     vid_meta = state.manifest_df.loc[meta["video_id"]]
     fps = float(vid_meta["fps"])
 
-    norm_thresh = state.model_bundle.get("normal_distance_95th_test", 31.3459)
-
     return {
         "group_id": group_id,
         "segment_id": rep_sid,
@@ -472,8 +471,6 @@ def get_group_members(group_id: int):
     member_sids = state.test_segment_ids[mask]
     member_dists = state.test_distances[mask]
 
-    norm_thresh = state.model_bundle.get("normal_distance_95th_test", 31.3459)
-
     members = []
     for sid, dist in zip(member_sids, member_dists):
         meta = state.segments_df.loc[sid]
@@ -487,7 +484,6 @@ def get_group_members(group_id: int):
             "start_sec": round(int(meta["start_frame"]) / fps, 2),
             "end_sec": round(int(meta["end_frame"]) / fps, 2),
             "distance_to_centroid": round(float(dist), 4),
-            "is_unusual": bool(dist > norm_thresh),
         })
 
     return {

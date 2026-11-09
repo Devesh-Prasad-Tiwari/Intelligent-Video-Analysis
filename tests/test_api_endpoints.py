@@ -80,6 +80,8 @@ def test_group_members(client):
     assert "video_id" in first_member
     assert "start_sec" in first_member
     assert "end_sec" in first_member
+    assert "distance_to_centroid" in first_member
+    assert "is_unusual" not in first_member
 
 
 def test_group_subgroups_empty_or_list(client):
@@ -102,6 +104,7 @@ def test_umap_endpoint(client):
     assert "umap_y" in p0
     assert "cluster_id" in p0
     assert "video_id" in p0
+    assert "is_unusual" not in p0
 
 
 def test_sample_videos_endpoint(client):
@@ -130,14 +133,24 @@ def test_metrics_endpoint(client):
     assert "limitations" in data
 
 
-def test_review_action_workflow(client):
-    post_data = {
+def test_review_action_workflow_and_undo(client):
+    # 1. Initial State
+    prev_data = {
         "group_id": 999,
-        "action": "flag_unusual",
-        "custom_name": "Test Alert Group",
-        "notes": "Automated test note",
+        "action": "relevant",
+        "custom_name": "Initial Name",
+        "notes": "Initial Notes",
     }
-    r_post = client.post("/api/reviews", json=post_data)
+    client.post("/api/reviews", json=prev_data)
+
+    # 2. Update to flag_followup
+    new_data = {
+        "group_id": 999,
+        "action": "flag_followup",
+        "custom_name": "Followup Name",
+        "notes": "Followup Notes",
+    }
+    r_post = client.post("/api/reviews", json=new_data)
     assert r_post.status_code == 200
     assert r_post.json()["status"] == "success"
 
@@ -146,8 +159,18 @@ def test_review_action_workflow(client):
     reviews = r_get.json()["reviews"]
     matching = [rv for rv in reviews if rv["group_id"] == 999]
     assert len(matching) > 0
-    assert matching[0]["action"] == "flag_unusual"
-    assert matching[0]["custom_name"] == "Test Alert Group"
+    assert matching[0]["action"] == "flag_followup"
+    assert matching[0]["custom_name"] == "Followup Name"
+
+    # 3. Simulate Undo: restoring previous state
+    r_undo = client.post("/api/reviews", json=prev_data)
+    assert r_undo.status_code == 200
+    r_get2 = client.get("/api/reviews")
+    reviews2 = r_get2.json()["reviews"]
+    matching2 = [rv for rv in reviews2 if rv["group_id"] == 999]
+    assert matching2[0]["action"] == "relevant"
+    assert matching2[0]["custom_name"] == "Initial Name"
+    assert matching2[0]["notes"] == "Initial Notes"
 
 
 def test_video_stream_range(client):
@@ -156,3 +179,4 @@ def test_video_stream_range(client):
     assert r.status_code == 206
     assert "bytes 0-1023/" in r.headers.get("Content-Range", "")
     assert r.headers.get("Accept-Ranges") == "bytes"
+

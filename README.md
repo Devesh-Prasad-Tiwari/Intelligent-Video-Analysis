@@ -161,7 +161,7 @@ Key endpoints:
 - `GET /groups/{id}/representative`: metadata and video playback bounds for representative clip
 - `GET /groups/{id}/members`: list member clips in group
 - `POST /groups/{id}/split`: re-cluster broad groups into 2–4 subgroups (Ward linkage)
-- `POST /reviews`: record reviewer action (relevant, irrelevant, flag_unusual, rename) in SQLite
+- `POST /reviews`: record reviewer action (relevant, irrelevant, flag_followup, rename) in SQLite
 - `GET /reviews`: review history log
 - `GET /metrics`: complete scientific evaluation report (purity, ARI, error bars, CIs, limitations)
 
@@ -174,7 +174,7 @@ streamlit run ui/app.py
 
 UI Features:
 - **Purity-Free Review View**: One representative clip per group with video player, size, camera spread, and member lists.
-- **Reviewer Action Buttons**: Mark Relevant, Mark Irrelevant, Flag Unusual, or Rename Group.
+- **Reviewer Action Buttons**: Mark Relevant, Mark Irrelevant, Flag for follow-up, or Rename Group.
 - **Dynamic Sub-Clustering**: "Split this group" button for broad groups (>25% footage).
 - **Interactive UMAP Scatter**: 2D projection of surveillance clips with medoid markers.
 - **Dedicated Metrics & Limitations Tab**: Ground truth benchmark tables, error bars, bootstrap CIs, and failure modes.
