@@ -6,6 +6,7 @@
 
 import { renderReviewPage, handleReviewKeyboardShortcut } from './pages/review.js';
 import { renderMetricsPage } from './pages/metrics.js';
+import { renderUmapPage } from './pages/umap.js';
 
 // Application State
 const state = {
@@ -198,6 +199,8 @@ function handleRoute() {
     renderReviewPage(appContainer);
   } else if (hash === 'metrics') {
     renderMetricsPage(appContainer);
+  } else if (hash === 'umap') {
+    renderUmapPage(appContainer);
   } else {
     // Placeholder for pages to be built in subsequent steps
     renderPlaceholder(appContainer, hash);

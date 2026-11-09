@@ -104,7 +104,29 @@ def test_umap_endpoint(client):
     assert "umap_y" in p0
     assert "cluster_id" in p0
     assert "video_id" in p0
+    assert "split" in p0
     assert "is_unusual" not in p0
+
+
+def test_segment_thumbnail_endpoint(client):
+    # Test valid segment
+    r = client.get("/api/segments/v00000_s000/thumbnail")
+    assert r.status_code == 200
+    assert "image/jpeg" in r.headers.get("content-type", "")
+
+    # Test invalid id format
+    r_bad = client.get("/api/segments/invalid..id/thumbnail")
+    assert r_bad.status_code == 400
+
+
+def test_analysis_endpoints(client):
+    r_status = client.get("/api/analyze/status")
+    assert r_status.status_code == 200
+    assert "status" in r_status.json()
+
+    r_runs = client.get("/api/analyses")
+    assert r_runs.status_code == 200
+    assert "runs" in r_runs.json()
 
 
 def test_sample_videos_endpoint(client):

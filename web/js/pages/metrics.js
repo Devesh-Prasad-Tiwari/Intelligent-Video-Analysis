@@ -109,46 +109,70 @@ function renderMetricsDashboard(container, data) {
         <span>Headline Performance KPIs (models/v1e, k=10)</span>
       </div>
       <div class="kpi-summary-grid">
-        <!-- Test Purity Card -->
+        <!-- Test ARI Comparison Card (k=10) -->
         <div class="kpi-card featured">
-          <div class="kpi-title">Test Purity</div>
-          <div class="kpi-num cyan">${(perf.test_purity * 100).toFixed(1)}%</div>
-          <div class="kpi-ci">95% CI: [${perf.test_purity_95ci ? (perf.test_purity_95ci[0] * 100).toFixed(1) : '50.6'}%, ${perf.test_purity_95ci ? (perf.test_purity_95ci[1] * 100).toFixed(1) : '67.6'}%]</div>
-          <div class="kpi-subtext">10-seed stability: <strong>${perf.kmeans_10seeds_purity || '0.5357 ± 0.0289'}</strong> across random initializations.</div>
+          <div class="kpi-title">Test ARI Comparison (k=10)</div>
+          <div style="display: flex; align-items: baseline; justify-content: space-between; margin-top: 0.2rem;">
+            <div>
+              <span style="font-size: 0.72rem; color: var(--color-cyan); font-weight: 600; text-transform: uppercase;">Headline (v1e)</span>
+              <div class="kpi-num cyan">${perf.test_ari.toFixed(4)}</div>
+              <div class="kpi-ci">95% CI: [${perf.test_ari_95ci ? perf.test_ari_95ci[0].toFixed(4) : '0.1464'}, ${perf.test_ari_95ci ? perf.test_ari_95ci[1].toFixed(4) : '0.3161'}]</div>
+            </div>
+            <div style="text-align: right;">
+              <span style="font-size: 0.72rem; color: var(--text-muted); font-weight: 600; text-transform: uppercase;">Motion Baseline</span>
+              <div class="mono" style="font-size: 1.15rem; color: var(--text-secondary); font-weight: 700;">${perf.baseline_k10_ari !== undefined ? perf.baseline_k10_ari.toFixed(4) : '0.0191'}</div>
+              <div class="kpi-ci">CI: [0.0193, 0.0591]</div>
+            </div>
+          </div>
+          <div class="kpi-subtext" style="border-top: 1px solid var(--border-subtle); padding-top: 0.4rem; margin-top: 0.4rem;">
+            Random reference: <strong class="mono">${perf.random_k10_ari !== undefined ? perf.random_k10_ari.toFixed(4) : '-0.0001'}</strong> (95% CI [-0.0050, 0.0180]). 10-seed std: <strong>${perf.kmeans_10seeds_ari || '0.1808 ± 0.0246'}</strong>.
+          </div>
         </div>
 
-        <!-- Test ARI Card -->
+        <!-- Test Purity Comparison Card (k=10) -->
         <div class="kpi-card featured">
-          <div class="kpi-title">Test ARI (Adjusted Rand)</div>
-          <div class="kpi-num cyan">${perf.test_ari.toFixed(4)}</div>
-          <div class="kpi-ci">95% CI: [${perf.test_ari_95ci ? perf.test_ari_95ci[0].toFixed(4) : '0.1464'}, ${perf.test_ari_95ci ? perf.test_ari_95ci[1].toFixed(4) : '0.3161'}]</div>
-          <div class="kpi-subtext">10-seed stability: <strong>${perf.kmeans_10seeds_ari || '0.1808 ± 0.0246'}</strong> adjusted for chance clustering.</div>
+          <div class="kpi-title">Test Purity Comparison (k=10)</div>
+          <div style="display: flex; align-items: baseline; justify-content: space-between; margin-top: 0.2rem;">
+            <div>
+              <span style="font-size: 0.72rem; color: var(--color-cyan); font-weight: 600; text-transform: uppercase;">Headline (v1e)</span>
+              <div class="kpi-num cyan">${(perf.test_purity * 100).toFixed(1)}%</div>
+              <div class="kpi-ci">95% CI: [${perf.test_purity_95ci ? (perf.test_purity_95ci[0] * 100).toFixed(1) : '50.6'}%, ${perf.test_purity_95ci ? (perf.test_purity_95ci[1] * 100).toFixed(1) : '67.6'}%]</div>
+            </div>
+            <div style="text-align: right;">
+              <span style="font-size: 0.72rem; color: var(--text-muted); font-weight: 600; text-transform: uppercase;">Motion Baseline</span>
+              <div class="mono" style="font-size: 1.15rem; color: var(--text-secondary); font-weight: 700;">${perf.baseline_k10_purity !== undefined ? (perf.baseline_k10_purity * 100).toFixed(1) : '31.9'}%</div>
+              <div class="kpi-ci">CI: [28.4%, 42.3%]</div>
+            </div>
+          </div>
+          <div class="kpi-subtext" style="border-top: 1px solid var(--border-subtle); padding-top: 0.4rem; margin-top: 0.4rem;">
+            Random reference: <strong class="mono">${perf.random_k10_purity !== undefined ? (perf.random_k10_purity * 100).toFixed(1) : '26.9'}%</strong> (95% CI [25.1%, 37.4%]). Majority ref: <strong>23.1%</strong>.
+          </div>
         </div>
 
         <!-- Review Reduction Card -->
         <div class="kpi-card">
-          <div class="kpi-title">Review Reduction</div>
+          <div class="kpi-title">Review Workload Reduction</div>
           <div class="kpi-num success">${perf.review_reduction_pct.toFixed(2)}%</div>
-          <div class="kpi-ci">Triage: 605 clips → 10 medoids</div>
-          <div class="kpi-subtext">Operators inspect 1 representative clip per cluster instead of unguided sequential review.</div>
+          <div class="kpi-ci">Triage: 605 clips → 10 representative medoids</div>
+          <div class="kpi-subtext">Review reduction is the share of clips not opened first, not a claim that groups are homogeneous.</div>
+        </div>
+
+        <!-- Largest Group Share Card (Beside Review Reduction) -->
+        <div class="kpi-card">
+          <div class="kpi-title">Largest Group Share</div>
+          <div class="kpi-num" style="color: var(--color-warning);">${perf.largest_group_share_pct !== undefined ? perf.largest_group_share_pct.toFixed(1) : '42.0'}%</div>
+          <div class="kpi-ci">Group 06: ${perf.largest_group_clips || 254} clips of 605 total</div>
+          <div class="kpi-subtext">Over-represented broad pattern (>25% rule); partitioned into coherent sub-patterns via Ward linkage.</div>
         </div>
 
         <!-- Anomaly-Only Separation Card -->
         <div class="kpi-card">
           <div class="kpi-title">Anomaly-Only Separation</div>
           <div class="kpi-num" style="font-size: 1.6rem;">
-            ${(perf.anomaly_only_purity * 100).toFixed(1)}% <span style="font-size: 0.85rem; color: var(--text-muted); font-weight: normal;">Pur</span> / ${perf.anomaly_only_ari.toFixed(3)} <span style="font-size: 0.85rem; color: var(--text-muted); font-weight: normal;">ARI</span>
+            ${(perf.anomaly_only_purity * 100).toFixed(1)}% <span style="font-size: 0.82rem; color: var(--text-muted); font-weight: normal;">Pur</span> / ${perf.anomaly_only_ari.toFixed(3)} <span style="font-size: 0.82rem; color: var(--text-muted); font-weight: normal;">ARI</span>
           </div>
-          <div class="kpi-ci">Normal baseline removed</div>
-          <div class="kpi-subtext">Evaluated strictly across anomalous incident segments, confirming distinct cluster formation.</div>
-        </div>
-
-        <!-- Broad Group Partitioning Rule Card -->
-        <div class="kpi-card">
-          <div class="kpi-title">Broad Group Definition</div>
-          <div class="kpi-num" style="font-size: 1.6rem; color: var(--color-warning);">Group 06</div>
-          <div class="kpi-ci">254 clips (42.0% share)</div>
-          <div class="kpi-subtext"><strong>Rule:</strong> Clusters > 25.0% of total segments trigger multi-subgroup partitioning (identical in Review & Metrics).</div>
+          <div class="kpi-ci">Normal baseline footage excluded</div>
+          <div class="kpi-subtext">Covers ${perf.anomaly_only_n_segments || 494} anomalous segments across ${perf.anomaly_only_n_clusters || 9} clusters (Cluster 02 is 100% normal footage).</div>
         </div>
       </div>
     </section>
@@ -454,3 +478,4 @@ function renderPlotlyConfusionMatrix(cmData) {
 
   window.Plotly.newPlot(plotElem, [trace], layout, config);
 }
+

@@ -96,7 +96,11 @@ async function loadGroupsData() {
     const data = await res.json();
     reviewState.groups = data.groups || [];
 
-    if (reviewState.selectedGroupId === null && reviewState.groups.length > 0) {
+    const storedGroupId = sessionStorage.getItem('sih26187_selected_group');
+    if (storedGroupId !== null) {
+      reviewState.selectedGroupId = parseInt(storedGroupId, 10);
+      sessionStorage.removeItem('sih26187_selected_group');
+    } else if (reviewState.selectedGroupId === null && reviewState.groups.length > 0) {
       reviewState.selectedGroupId = reviewState.groups[0].group_id;
     }
 
