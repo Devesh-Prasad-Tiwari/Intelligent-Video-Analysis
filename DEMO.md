@@ -147,3 +147,4 @@ Upload Tab  ──▶  Live Tab  ──▶  Review Tab  ──▶  Feature Map  
    - Review inside vs outside event alert rates (13.14/hr vs 4.88/hr, ratio 2.69x).
    - Review pooled false-alert rate (11.04 alerts/active hr on test pool; 7.00 alerts/active hr across all videos).
    - Verified single-window latency: **0.88 s per window on CPU**.
+

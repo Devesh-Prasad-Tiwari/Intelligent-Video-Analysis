@@ -929,7 +929,7 @@ with nav_tabs[4]:
     st.markdown("---")
 
     # 5. Motion-Triggered Clip Recorder Pilot Evaluation (Eval Only)
-    st.markdown("### 6. Motion-Triggered Clip Recorder Pilot Evaluation (Eval Only)")
+    st.markdown("### 5. Motion-Triggered Clip Recorder Pilot Evaluation (Eval Only)")
     st.info(
         "🛡️ **Observed event recall is not distinguishable from random alerts at the same rate; "
         "this feature is a recording/triage aid, not a validated detector.**"
@@ -1019,8 +1019,8 @@ with nav_tabs[4]:
 
     st.markdown("---")
 
-    # 7. Evaluation Plots
-    st.markdown("### 7. Evaluation Plots & Visual Curves")
+    # 6. Evaluation Plots
+    st.markdown("### 6. Evaluation Plots & Visual Curves")
     plot_purity = OUTPUTS_DIR / "purity_vs_k.png"
     plot_ari = OUTPUTS_DIR / "ari_vs_k.png"
     plot_overview = OUTPUTS_DIR / "clustering_evaluation_overview.png"
