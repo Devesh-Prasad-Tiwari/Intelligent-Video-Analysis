@@ -823,6 +823,16 @@ def stream_video(video_id: str):
     return FileResponse(video_path, media_type="video/mp4")
 
 
+@api_router.get("/uploads/{filename}/stream")
+def stream_uploaded_video(filename: str):
+    """Serve uploaded video file from data/uploads with HTTP Range support."""
+    safe_name = pathlib.Path(filename).name
+    video_path = (DATA_DIR / "uploads" / safe_name).resolve()
+    if not video_path.exists():
+        raise HTTPException(status_code=404, detail="Uploaded video file not found.")
+    return FileResponse(video_path, media_type="video/mp4")
+
+
 @api_router.post("/analyze/start")
 async def start_analysis_job(
     file: Optional[UploadFile] = File(None),
