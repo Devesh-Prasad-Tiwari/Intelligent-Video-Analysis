@@ -23,6 +23,7 @@ from __future__ import annotations
 import datetime
 import json
 import logging
+import math
 import pathlib
 import sqlite3
 import time
@@ -32,9 +33,10 @@ import uuid
 import joblib
 import numpy as np
 import pandas as pd
-from fastapi import FastAPI, HTTPException, Query, File, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, Query, File, UploadFile, WebSocket, WebSocketDisconnect, APIRouter
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from scipy.spatial.distance import cdist
 from sklearn.cluster import AgglomerativeClustering
@@ -56,17 +58,24 @@ DB_PATH = DATA_DIR / "reviews.db"
 
 app = FastAPI(
     title="Surveillance Scene Structure Discovery API",
-    description="SIH26187 Stage 6 – FastAPI Backend for Unsupervised CCTV Grouping",
+    description="SIH26187 Stage 6 & 11 – FastAPI Backend & Web App for Unsupervised CCTV Grouping",
     version="1.0.0",
 )
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=[
+        "http://localhost:8000",
+        "http://127.0.0.1:8000",
+        "http://localhost:8501",
+        "http://127.0.0.1:8501",
+    ],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+api_router = APIRouter()
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -255,8 +264,8 @@ class SplitGroupRequest(BaseModel):
 # API Endpoints
 # ─────────────────────────────────────────────────────────────────────────────
 
-@app.get("/")
-def root():
+@api_router.get("/status")
+def status_info():
     return {
         "status": "online",
         "project": "SIH26187 - Border Surveillance Scene Structure Discovery",
@@ -265,7 +274,7 @@ def root():
     }
 
 
-@app.get("/health")
+@api_router.get("/health")
 def health():
     return {
         "status": "healthy",
@@ -273,7 +282,7 @@ def health():
     }
 
 
-@app.get("/groups")
+@api_router.get("/groups")
 def get_groups():
     """
     List all discovered activity groups (reviewer view).
@@ -282,14 +291,18 @@ def get_groups():
     if state.cluster_profiles.empty:
         raise HTTPException(status_code=404, detail="Cluster profiles not available.")
 
-    # Fetch custom renames from reviews DB
-    renames = {}
+    # Fetch latest reviews and custom renames from reviews DB
+    latest_reviews = {}
     with sqlite3.connect(DB_PATH) as conn:
         cursor = conn.cursor()
-        cursor.execute("SELECT group_id, custom_name FROM reviews WHERE action = 'rename' ORDER BY id ASC")
-        for gid, name in cursor.fetchall():
-            if name:
-                renames[gid] = name
+        cursor.execute("SELECT group_id, action, custom_name, notes, timestamp FROM reviews ORDER BY id ASC")
+        for gid, action, custom_name, notes, timestamp in cursor.fetchall():
+            latest_reviews[gid] = {
+                "action": action,
+                "custom_name": custom_name,
+                "notes": notes,
+                "timestamp": timestamp,
+            }
 
     results = []
     for _, row in state.cluster_profiles.iterrows():
@@ -299,14 +312,23 @@ def get_groups():
         vid_meta = state.manifest_df.loc[meta["video_id"]]
         fps = float(vid_meta["fps"])
 
+        rev = latest_reviews.get(gid)
+        display_name = (rev.get("custom_name") if rev and rev.get("custom_name") else None) or f"Activity Group {gid:02d}"
+
         results.append({
             "group_id": gid,
-            "display_name": renames.get(gid, f"Activity Group {gid:02d}"),
+            "display_name": display_name,
             "size": int(row["size"]),
             "pct_of_dataset": float(row["pct_of_dataset"]),
             "n_source_videos": int(row["n_source_videos"]),
             "is_broad_group": bool(row["is_broad_group"]),
             "mean_distance": float(row["mean_distance"]),
+            "review": rev or {
+                "action": "unreviewed",
+                "custom_name": None,
+                "notes": None,
+                "timestamp": None,
+            },
             "representative": {
                 "segment_id": rep_sid,
                 "video_id": meta["video_id"],
@@ -315,12 +337,99 @@ def get_groups():
                 "start_sec": round(int(meta["start_frame"]) / fps, 2),
                 "end_sec": round(int(meta["end_frame"]) / fps, 2),
                 "fps": fps,
+                "stream_url": f"/videos/{meta['video_id']}/stream",
             }
         })
     return {"total_groups": len(results), "groups": results}
 
 
-@app.get("/groups/{group_id}/representative")
+@api_router.get("/groups/{group_id}/subgroups")
+def get_group_subgroups(group_id: int):
+    """Retrieve saved subgroups for a broad group that was previously split."""
+    with sqlite3.connect(DB_PATH) as conn:
+        conn.row_factory = sqlite3.Row
+        cur = conn.cursor()
+        cur.execute("SELECT * FROM subgroups WHERE parent_group_id = ? ORDER BY id ASC", (group_id,))
+        rows = [dict(r) for r in cur.fetchall()]
+
+    enriched = []
+    for r in rows:
+        medoid_sid = str(r["representative_segment_id"])
+        meta = state.segments_df.loc[medoid_sid] if (hasattr(state, "segments_df") and medoid_sid in state.segments_df.index) else None
+        fps = 30.0
+        start_sec, end_sec = 0.0, 0.0
+        vid_id = ""
+        if meta is not None:
+            vid_id = meta["video_id"]
+            vid_meta = state.manifest_df.loc[vid_id] if vid_id in state.manifest_df.index else None
+            if vid_meta is not None:
+                fps = float(vid_meta["fps"])
+            start_sec = round(int(meta["start_frame"]) / fps, 2)
+            end_sec = round(int(meta["end_frame"]) / fps, 2)
+
+        enriched.append({
+            "id": r["id"],
+            "subgroup_index": r["subgroup_index"],
+            "subgroup_id": f"{group_id}.{r['subgroup_index'] + 1}",
+            "size": r["size"],
+            "representative": {
+                "segment_id": medoid_sid,
+                "video_id": vid_id,
+                "start_sec": start_sec,
+                "end_sec": end_sec,
+                "fps": fps,
+                "stream_url": f"/videos/{vid_id}/stream" if vid_id else None,
+            },
+            "created_at": r["created_at"],
+        })
+    return {"parent_group_id": group_id, "total_subgroups": len(enriched), "subgroups": enriched}
+
+
+@api_router.get("/umap")
+def get_umap_data():
+    """Retrieve precomputed UMAP 2D coordinates for visual clustering map (purity-free)."""
+    if state.umap_df.empty:
+        raise HTTPException(status_code=404, detail="UMAP coordinates not available.")
+    records = []
+    for _, row in state.umap_df.iterrows():
+        records.append({
+            "segment_id": str(row["segment_id"]),
+            "video_id": str(row["video_id"]),
+            "cluster_id": int(row["cluster_id"]),
+            "x": float(row["x"]),
+            "y": float(row["y"]),
+            "umap_x": float(row["x"]),
+            "umap_y": float(row["y"]),
+            "is_representative": bool(row.get("is_representative", False)),
+            "is_unusual": bool(row.get("is_unusual", False)),
+            "distance_to_centroid": round(float(row.get("distance_to_centroid", 0.0)), 4),
+        })
+    return {"total_points": len(records), "points": records}
+
+
+@api_router.get("/videos/samples")
+def get_sample_videos():
+    """List held-out test split surveillance videos for demonstration."""
+    if state.manifest_df.empty:
+        raise HTTPException(status_code=404, detail="Manifest data not loaded.")
+    test_vids = state.manifest_df[state.manifest_df["split"] == "test"].copy()
+    samples = []
+    for vid, row in test_vids.iterrows():
+        p = pathlib.Path(row["path"])
+        samples.append({
+            "video_id": vid,
+            "filename": p.name,
+            "path": str(p),
+            "fps": float(row.get("fps", 30.0)),
+            "total_frames": int(row.get("total_frames", 0)),
+            "duration_sec": round(float(row.get("duration_sec", 0.0)), 1),
+            "class_name": str(row.get("class", "Unknown")),
+            "stream_url": f"/videos/{vid}/stream",
+        })
+    return {"total_samples": len(samples), "samples": samples}
+
+
+@api_router.get("/groups/{group_id}/representative")
 def get_group_representative(group_id: int):
     """Fetch representative clip details and playback bounds for group."""
     if state.cluster_profiles.empty:
@@ -353,7 +462,7 @@ def get_group_representative(group_id: int):
     }
 
 
-@app.get("/groups/{group_id}/members")
+@api_router.get("/groups/{group_id}/members")
 def get_group_members(group_id: int):
     """Fetch all segment members belonging to a group."""
     if not hasattr(state, "test_predictions"):
@@ -388,7 +497,7 @@ def get_group_members(group_id: int):
     }
 
 
-@app.post("/groups/{group_id}/split")
+@api_router.post("/groups/{group_id}/split")
 def split_group(group_id: int, req: SplitGroupRequest):
     """
     Re-cluster a group's members into 2-4 subgroups using Agglomerative Clustering (Ward linkage)
@@ -458,7 +567,7 @@ def split_group(group_id: int, req: SplitGroupRequest):
     }
 
 
-@app.post("/reviews")
+@api_router.post("/reviews")
 def create_review_action(req: ReviewActionRequest):
     """Record reviewer action in SQLite database."""
     timestamp = datetime.datetime.now().isoformat()
@@ -468,10 +577,11 @@ def create_review_action(req: ReviewActionRequest):
             VALUES (?, ?, ?, ?, ?)
         """, (req.group_id, req.action, req.custom_name, req.notes, timestamp))
         conn.commit()
-    return {"status": "success", "recorded_action": req.dict(), "timestamp": timestamp}
+    rec = req.model_dump() if hasattr(req, "model_dump") else req.dict()
+    return {"status": "success", "recorded_action": rec, "timestamp": timestamp}
 
 
-@app.get("/reviews")
+@api_router.get("/reviews")
 def get_reviews():
     """Retrieve all recorded reviewer actions."""
     with sqlite3.connect(DB_PATH) as conn:
@@ -482,7 +592,20 @@ def get_reviews():
     return {"total_reviews": len(rows), "reviews": rows}
 
 
-@app.get("/metrics")
+def sanitize_json_nan(obj):
+    """Recursively replace float NaN and Inf with None for standard JSON compliance."""
+    if isinstance(obj, float):
+        if math.isnan(obj) or math.isinf(obj):
+            return None
+        return obj
+    elif isinstance(obj, dict):
+        return {k: sanitize_json_nan(v) for k, v in obj.items()}
+    elif isinstance(obj, list):
+        return [sanitize_json_nan(v) for v in obj]
+    return obj
+
+
+@api_router.get("/metrics")
 def get_metrics():
     """
     Full scientific evaluation metrics, benchmark comparisons, and limitations note.
@@ -496,8 +619,23 @@ def get_metrics():
             h_data = json.load(f)
 
     hm = h_data.get("headline_metrics", {})
+    matched_k = h_data.get("matched_k_table", [])
+    confusion_mat = h_data.get("confusion_matrix", {})
+    per_class = h_data.get("per_class_stats", {})
 
-    return {
+    stage4f_path = DATA_DIR / "stage4f_evaluation_report.json"
+    stage4f_data = {}
+    if stage4f_path.exists():
+        with open(stage4f_path, "r", encoding="utf-8") as f:
+            stage4f_data = json.load(f)
+
+    stage4g_path = DATA_DIR / "stage4g_evaluation_report.json"
+    stage4g_data = {}
+    if stage4g_path.exists():
+        with open(stage4g_path, "r", encoding="utf-8") as f:
+            stage4g_data = json.load(f)
+
+    resp = {
         "model_selection": {
             "configuration_id": bundle.get("config_id", "A_kmeans_k10"),
             "feature_set": bundle.get("feature_set", "A"),
@@ -517,6 +655,9 @@ def get_metrics():
             "anomaly_only_purity": hm.get("anomaly_only_purity", 0.5425),
             "anomaly_only_ari": hm.get("anomaly_only_ari", 0.1465),
         },
+        "matched_k_table": matched_k,
+        "confusion_matrix": confusion_mat,
+        "per_class_stats": per_class,
         "ablation_v1_cw05": {
             "config_id": "C_w0.5_kmeans_k10",
             "test_purity": 0.5587,
@@ -533,6 +674,8 @@ def get_metrics():
             "outside_events_rate": "4.88 / hr",
             "rate_ratio": "2.69x",
             "pooled_false_alert_rate": "11.04 / active hr (95% CI [2.12, 20.67])",
+            "stage4f_details": stage4f_data,
+            "stage4g_details": stage4g_data,
         },
         "limitations": [
             "Label noise lowers the metrics: video-level labels mean non-event segments inherit category, capping purity and ARI.",
@@ -542,11 +685,12 @@ def get_metrics():
             "Motion alerts are an automated clip recording aid, not an automated incident detector.",
         ],
     }
+    return sanitize_json_nan(resp)
 
 
-@app.get("/videos/{video_id}/stream")
+@api_router.get("/videos/{video_id}/stream")
 def stream_video(video_id: str):
-    """Serve local mp4 video file."""
+    """Serve local mp4 video file with HTTP Range support."""
     if video_id not in state.manifest_df.index:
         raise HTTPException(status_code=404, detail="Video not found.")
     video_path = pathlib.Path(state.manifest_df.loc[video_id, "path"])
@@ -555,7 +699,7 @@ def stream_video(video_id: str):
     return FileResponse(video_path, media_type="video/mp4")
 
 
-@app.post("/analyze")
+@api_router.post("/analyze")
 async def analyze_video_endpoint(
     file: Optional[UploadFile] = File(None),
     video_path: Optional[str] = Query(None),
@@ -576,7 +720,9 @@ async def analyze_video_endpoint(
         # Save uploaded file into uploads directory
         uploads_dir = DATA_DIR / "uploads"
         uploads_dir.mkdir(parents=True, exist_ok=True)
-        saved_filename = f"{upload_id}_{file.filename}"
+        # Sanitize filename
+        safe_name = pathlib.Path(file.filename).name.replace(" ", "_")
+        saved_filename = f"{upload_id}_{safe_name}"
         target_path = uploads_dir / saved_filename
         with open(target_path, "wb") as f_out:
             content = await file.read()
@@ -605,7 +751,7 @@ async def analyze_video_endpoint(
         raise HTTPException(status_code=500, detail=f"Analysis failed: {str(e)}")
 
 
-@app.get("/outputs/{upload_id}/{file_path:path}")
+@api_router.get("/outputs/{upload_id}/{file_path:path}")
 def serve_output_file(upload_id: str, file_path: str):
     """
     Serve generated analysis artifacts (clips, key frames, JSON summaries).
@@ -628,7 +774,7 @@ def serve_output_file(upload_id: str, file_path: str):
     return FileResponse(full_path, media_type=media_type)
 
 
-@app.get("/analyses")
+@api_router.get("/analyses")
 def list_analyses():
     """List all previous analysis runs saved under outputs/."""
     runs = []
@@ -659,7 +805,7 @@ def list_analyses():
 # STAGE 9: LIVE MONITOR, WEBSOCKETS & ALERT NOTIFICATIONS
 # ─────────────────────────────────────────────────────────────────────────────
 
-@app.get("/alerts")
+@api_router.get("/alerts")
 def get_alerts(acknowledged: Optional[bool] = None):
     """Fetch stored alert events from SQLite."""
     with sqlite3.connect(DB_PATH) as conn:
@@ -673,7 +819,7 @@ def get_alerts(acknowledged: Optional[bool] = None):
         return [dict(r) for r in rows]
 
 
-@app.post("/alerts/{alert_id}/acknowledge")
+@api_router.post("/alerts/{alert_id}/acknowledge")
 def acknowledge_alert(alert_id: int):
     """Mark alert as acknowledged by a reviewer."""
     now_str = datetime.datetime.now().isoformat()
@@ -686,7 +832,7 @@ def acknowledge_alert(alert_id: int):
     return {"status": "success", "alert_id": alert_id, "acknowledged_at": now_str}
 
 
-@app.post("/live/start")
+@api_router.post("/live/start")
 def start_live_monitor(
     source: str = Query(..., description="RTSP URL, webcam index (0), or local video path"),
     camera_id: str = Query("CAM_BORDER_01"),
@@ -704,7 +850,7 @@ def start_live_monitor(
     return {"status": "started", "camera_id": camera_id, "source": source}
 
 
-@app.post("/live/stop")
+@api_router.post("/live/stop")
 def stop_live_monitor():
     """Stop the running live monitor."""
     monitor = get_live_monitor()
@@ -712,14 +858,14 @@ def stop_live_monitor():
     return {"status": "stopped"}
 
 
-@app.get("/live/status")
+@api_router.get("/live/status")
 def get_live_status():
     """Get live monitor telemetry, buffer duration, scoring latency, and alerts."""
     monitor = get_live_monitor()
     return monitor.get_status()
 
 
-@app.get("/live/feed")
+@api_router.get("/live/feed")
 def live_video_feed():
     """MJPEG live stream of latest incoming surveillance frames."""
     monitor = get_live_monitor()
@@ -742,7 +888,7 @@ def live_video_feed():
     )
 
 
-@app.websocket("/ws/live")
+@api_router.websocket("/ws/live")
 async def websocket_live_endpoint(websocket: WebSocket):
     """WebSocket connection for real-time alert pop-ups and live status updates."""
     await ws_manager.connect(websocket)
@@ -760,5 +906,19 @@ async def websocket_live_endpoint(websocket: WebSocket):
     except Exception as e:
         log.warning("WebSocket handler exception: %s", e)
         ws_manager.disconnect(websocket)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Router Inclusion & Static Files Serving
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Mount API routes with and without /api prefix
+app.include_router(api_router, prefix="/api")
+app.include_router(api_router)
+
+# Mount frontend web app at root
+web_dir = ROOT / "web"
+web_dir.mkdir(parents=True, exist_ok=True)
+app.mount("/", StaticFiles(directory=str(web_dir), html=True), name="web")
 
 

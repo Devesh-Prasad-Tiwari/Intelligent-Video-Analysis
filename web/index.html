@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SIH26187 — Border Surveillance Scene Structure Discovery</title>
+  <link rel="stylesheet" href="/css/style.css">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🛡️</text></svg>">
+</head>
+<body>
+
+  <!-- Sticky Operations Center Topbar -->
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <span class="brand-icon">🛡️</span>
+        <div class="brand-text">
+          <span class="brand-title">SIH26187 Surveillance Scene Discovery</span>
+          <span class="brand-badge">v1e (k=10)</span>
+        </div>
+      </div>
+
+      <nav class="nav-tabs" role="tablist">
+        <a href="#review" class="nav-tab active" data-tab="review" role="tab" id="tab-nav-review">
+          <span>📁</span> Groups Review
+        </a>
+        <a href="#metrics" class="nav-tab" data-tab="metrics" role="tab" id="tab-nav-metrics">
+          <span>📊</span> Metrics
+        </a>
+        <a href="#umap" class="nav-tab" data-tab="umap" role="tab" id="tab-nav-umap">
+          <span>🗺️</span> UMAP Map
+        </a>
+        <a href="#upload" class="nav-tab" data-tab="upload" role="tab" id="tab-nav-upload">
+          <span>🚀</span> Upload & Analysis
+        </a>
+        <a href="#live" class="nav-tab" data-tab="live" role="tab" id="tab-nav-live">
+          <span>📹</span> Live Monitor
+        </a>
+      </nav>
+
+      <div class="topbar-actions">
+        <div class="status-indicator" id="system-status-indicator" title="FastAPI Backend Health">
+          <span class="status-dot" id="system-status-dot"></span>
+          <span id="system-status-text">Connecting...</span>
+        </div>
+        <button class="btn-icon" id="btn-theme-toggle" title="Toggle Light / Dark Mode" aria-label="Toggle theme">
+          <span id="theme-icon">🌙</span>
+        </button>
+        <button class="btn-icon" id="btn-shortcuts-help" title="Keyboard Shortcuts Help" aria-label="Keyboard shortcuts">
+          <span>⌨️</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- View-Specific Operational Notice (populated dynamically) -->
+  <div id="notice-container"></div>
+
+  <!-- Dynamic Page Content -->
+  <main id="app-container" class="app-main"></main>
+
+  <!-- Global Toast Notification Container -->
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+  <!-- Keyboard Shortcuts Modal -->
+  <div id="shortcuts-modal" class="modal-backdrop" style="display: none;">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>⌨️ Reviewer Keyboard Shortcuts</h3>
+        <button class="toast-close" id="btn-close-shortcuts" aria-label="Close modal">&times;</button>
+      </div>
+      <div class="shortcut-list">
+        <span class="kbd">J</span>
+        <span>Select next activity group</span>
+        <span class="kbd">K</span>
+        <span>Select previous activity group</span>
+        <span class="kbd">R</span>
+        <span>Mark selected group as <strong>Relevant</strong></span>
+        <span class="kbd">I</span>
+        <span>Mark selected group as <strong>Irrelevant</strong></span>
+        <span class="kbd">F</span>
+        <span>Flag selected group as <strong>Unusual</strong></span>
+        <span class="kbd">?</span>
+        <span>Toggle this keyboard shortcuts dialog</span>
+        <span class="kbd">Esc</span>
+        <span>Close open modals</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Application Entry Point -->
+  <script type="module" src="/js/app.js"></script>
+</body>
+</html>
