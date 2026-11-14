@@ -1126,6 +1126,77 @@ Captured verification screenshots:
 
 ---
 
+## Stage 12.3.7 — ROI Intelligence & Spatial Motion Filtering
+
+Stage 12.3.7 introduces Region of Interest (ROI) Intelligence and Spatial Motion Filtering to the video analytics pipeline. Surveillance operators can define arbitrary polygon regions within individual camera fields of view to partition feeds into monitored zones, excluded background noise buffers, and prioritized activity areas.
+
+### 1. Architectural Highlights
+- **Resolution-Independent Normalized Coordinates**: All polygon vertices are stored as normalized floats in the unit interval $[0.0, 1.0]$. This ensures coordinates remain invariant across stream resolutions (360p, 720p, 1080p, 4K) and analysis rasterization dimensions.
+- **Strict Polygon Validation & Self-Intersection Rejection**:
+  - Minimum 3 vertices, maximum 32 vertices.
+  - Coordinate bounds check ($0.0 \le x, y \le 1.0$).
+  - Minimum normalized polygon area $> 0.0005$ (rejects degenerate and sub-pixel lines).
+  - Strict segment-segment intersection rejection: non-adjacent edges cannot cross or self-intersect.
+- **Four Standardized Region Types**:
+  1. `MONITORED` (Emerald Green `#10b981`): Active zone where motion must be detected, quantified, and tracked.
+  2. `EXCLUDED` (Orange `#f97316`): Environmental suppression zone (e.g. swaying trees, roads, flags, water) where motion is strictly masked out.
+  3. `HIGH_PRIORITY` (Amber `#f59e0b`): High-sensitivity sector where motion is given higher weighting factor.
+  4. `LOW_PRIORITY` (Cyan `#06b6d4`): Secondary perimeter zone with down-weighted sensitivity.
+  *(Strict adherence to design system: zero red UI elements).*
+- **Overlap Priority Rules**:
+  - Excluded priority: $M_{\text{eff}} = M_{\text{mon}} \land (\neg M_{\text{exc}})$.
+  - Any pixel covered by an enabled `EXCLUDED` region is strictly forced to 0 (no motion), even if overlapping a `MONITORED` zone.
+  - If one or more `MONITORED` zones exist, all pixels outside monitored zones are masked to 0.
+  - If only `EXCLUDED` zones exist, the remainder of the full frame is monitored.
+- **Independent Per-ROI Quantitative Analytics**:
+  - Each ROI maintains its own rolling 120-sample temporal activity buffer.
+  - Metrics tracked per ROI: motion energy (sensitivity-weighted), percentage, active duration, activity trend (`INCREASING`, `DECREASING`, `STABLE`), baseline deviation, and intensity.
+- **Thread-Safe Mask Caching**: OpenCV uint8 polygon masks are cached using a composite key `(camera_id, roi_id, width, height, version, enabled)`. Edits or version bumps automatically invalidate cache entries.
+- **Interactive Web UI**:
+  - Camera card header displays dynamic ROI count badge pills.
+  - Interactive ROI drawing modal with live snapshot canvas, coordinate feedback, vertex undo/clear/close polygon controls, region type pills, sensitivity slider, and configured ROI management list.
+
+### 2. Operational Boundaries & Ethical Disclaimer
+> [!IMPORTANT]
+> - Unsupervised spatial motion filtering only.
+> - **Zero Facial Recognition, Biometric Identification, or Person Re-ID**.
+> - Strictly preserves the distinction: Motion Detection $\ne$ Statistical Anomaly $\ne$ Temporal Correlation $\ne$ Confirmed Incident.
+
+### 3. REST API Reference (Stage 12.3.7)
+
+| Method | Endpoint | Description |
+|---|---|---|
+| `GET` | `/live/cameras/{camera_id}/rois` | List all configured ROIs for a camera (`enabled_only` optional query param) |
+| `POST` | `/live/cameras/{camera_id}/rois` | Create a new validated ROI for a camera |
+| `GET` | `/live/cameras/{camera_id}/rois/analytics` | Retrieve real-time independent quantitative analytics for all configured ROIs |
+| `POST` | `/live/cameras/{camera_id}/rois/preview` | Generate live snapshot with test ROI overlay for interactive drawing |
+| `GET` | `/live/cameras/{camera_id}/rois/{roi_id}` | Retrieve details and polygon definition of a specific ROI |
+| `PUT` | `/live/cameras/{camera_id}/rois/{roi_id}` | Update properties (name, polygon, region_type, sensitivity, enabled) |
+| `DELETE` | `/live/cameras/{camera_id}/rois/{roi_id}` | Delete a configured ROI |
+| `POST` | `/live/cameras/{camera_id}/rois/{roi_id}/enable` | Enable an existing ROI |
+| `POST` | `/live/cameras/{camera_id}/rois/{roi_id}/disable` | Disable an existing ROI |
+
+### 4. Verification & Dashboards
+
+```powershell
+# Run all 6 Stage 12.3.7 ROI test suites (30 tests)
+python -m pytest tests/test_roi_manager.py tests/test_roi_polygon_validation.py tests/test_spatial_motion_filter.py tests/test_roi_analytics.py tests/test_roi_api.py tests/test_roi_environmental_integration.py -v
+
+# Run verification, benchmarks, and Selenium screenshot capture across 5 viewports
+python scripts/verify_roi_intelligence.py
+
+# Run full repository test suite (213 tests)
+python -m pytest
+```
+
+Captured verification screenshots:
+- `docs/screenshots/45_roi_configuration_editor.png`: Interactive ROI modal with drawing canvas, coordinate status, region type selector pills, sensitivity slider, and configured ROI list.
+- `docs/screenshots/46_roi_spatial_overlay.png`: Live camera feeds with active polygon overlays (emerald monitored, orange excluded, boundary lines, vertices).
+- `docs/screenshots/47_roi_activity_analytics.png`: Live monitor camera cards displaying ROI count badges and quantitative metrics.
+- `docs/screenshots/48_roi_environmental_filtering.png`: Spatial motion filtering under environmental disturbances.
+
+---
+
 ## Citation
 
 ```

@@ -126,3 +126,4 @@ def test_environmental_diagnostics_normal_operation():
     )
     assert diag["code"] == EnvironmentalDiagnosticCode.NORMAL_OPERATION
     assert diag["severity"] == "NONE"
+

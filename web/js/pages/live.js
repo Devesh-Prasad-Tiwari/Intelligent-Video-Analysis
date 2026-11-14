@@ -44,6 +44,12 @@ let liveState = {
   correlationEvents: [],
   validationData: null,
   validationConfig: null,
+  roiModalCameraId: null,
+  roiDrawingPoints: [],
+  roiSelectedType: 'MONITORED',
+  roiSensitivity: 1.0,
+  roiConfiguredList: [],
+  roiPollerTimer: null,
 };
 
 export async function renderLivePage(container) {
@@ -55,6 +61,10 @@ export async function renderLivePage(container) {
   if (liveState.analyticsPollTimer) {
     clearInterval(liveState.analyticsPollTimer);
     liveState.analyticsPollTimer = null;
+  }
+  if (liveState.roiPollerTimer) {
+    clearInterval(liveState.roiPollerTimer);
+    liveState.roiPollerTimer = null;
   }
 
   container.innerHTML = `
@@ -1304,6 +1314,122 @@ export async function renderLivePage(container) {
       </div>
     </div>
 
+    <!-- Stage 12.3.7: ROI Intelligence & Spatial Motion Filtering Modal -->
+    <div id="camera-roi-modal" class="modal-backdrop" style="display: none;">
+      <div class="roi-modal-card">
+        <div class="modal-header">
+          <div style="display: flex; align-items: center; gap: 0.6rem;">
+            <span style="font-size: 1.25rem;">📐</span>
+            <div>
+              <h3 id="roi-modal-title" style="margin: 0; font-size: 1.05rem; color: var(--text-primary);">ROI Intelligence & Spatial Motion Filtering</h3>
+              <div style="display: flex; align-items: center; gap: 0.4rem; margin-top: 0.15rem;">
+                <span id="roi-modal-cid" class="mono camera-id-pill">CAM_01</span>
+                <span id="roi-modal-camname" style="font-size: 0.72rem; color: var(--text-secondary);">Sector Camera</span>
+              </div>
+            </div>
+          </div>
+          <button class="toast-close" id="btn-close-roi-modal" aria-label="Close modal">&times;</button>
+        </div>
+
+        <div class="roi-modal-body">
+          <!-- Left: Snapshot & Interactive Drawing Canvas -->
+          <div>
+            <div class="roi-canvas-stage" id="roi-canvas-container">
+              <img id="roi-stage-snapshot" class="roi-bg-snapshot" src="" alt="Camera Stream Snapshot" />
+              <canvas id="roi-drawing-canvas" class="roi-drawing-canvas"></canvas>
+            </div>
+
+            <div class="roi-canvas-controls">
+              <div class="roi-btn-group">
+                <button type="button" class="filter-btn" id="btn-roi-undo" style="padding: 0.2rem 0.5rem; font-size: 0.72rem;" title="Undo last placed vertex point">
+                  ↩ Undo Point
+                </button>
+                <button type="button" class="filter-btn" id="btn-roi-clear" style="padding: 0.2rem 0.5rem; font-size: 0.72rem; color: #f59e0b; border-color: rgba(245, 158, 11, 0.4);" title="Clear current polygon drawing">
+                  🗑 Clear Points
+                </button>
+                <button type="button" class="filter-btn" id="btn-roi-close-poly" style="padding: 0.2rem 0.5rem; font-size: 0.72rem; color: #10b981; border-color: rgba(16, 185, 129, 0.4);" title="Connect last point to first point to complete polygon">
+                  ✓ Close Polygon
+                </button>
+              </div>
+
+              <div class="roi-coords-pill" id="roi-coords-status">
+                Click canvas to place points (min 3)
+              </div>
+            </div>
+
+            <div style="margin-top: 0.6rem; font-size: 0.7rem; color: var(--text-muted); line-height: 1.4; display: flex; align-items: center; justify-content: space-between;">
+              <span>Normalized coordinates [0.0, 1.0]. Resolution independent.</span>
+              <button type="button" class="filter-btn" id="btn-roi-refresh-snapshot" style="padding: 0.15rem 0.45rem; font-size: 0.68rem; color: var(--color-cyan); border-color: rgba(6, 182, 212, 0.3);">
+                📷 Refresh Frame
+              </button>
+            </div>
+          </div>
+
+          <!-- Right: New Region Form & Configured Regions List -->
+          <div class="roi-editor-panel">
+            <!-- New ROI Form -->
+            <form id="roi-form-create" style="display: flex; flex-direction: column; gap: 0.6rem; background: var(--bg-surface); padding: 0.75rem; border-radius: var(--radius-sm); border: 1px solid var(--border-subtle);">
+              <div style="display: flex; justify-content: space-between; align-items: center;">
+                <span style="font-size: 0.82rem; font-weight: 700; color: var(--color-cyan);">Add Region of Interest</span>
+                <span class="mono" id="roi-form-point-count" style="font-size: 0.68rem; color: var(--text-muted);">0 points placed</span>
+              </div>
+
+              <div>
+                <label style="font-size: 0.72rem; color: var(--text-secondary); display: block; margin-bottom: 0.2rem;">Region Name:</label>
+                <input type="text" id="roi-input-name" class="input-field" placeholder="e.g. Northern Fence Line" required maxlength="64" style="font-size: 0.75rem; padding: 0.3rem 0.5rem; width: 100%; box-sizing: border-box;">
+              </div>
+
+              <div>
+                <label style="font-size: 0.72rem; color: var(--text-secondary); display: block; margin-bottom: 0.3rem;">Region Type & Overlap Priority:</label>
+                <div class="roi-type-grid" id="roi-type-selector">
+                  <div class="roi-type-option selected type-monitored" data-type="MONITORED">
+                    <span style="color: #10b981;">●</span> Monitored Zone
+                  </div>
+                  <div class="roi-type-option type-excluded" data-type="EXCLUDED">
+                    <span style="color: #f97316;">●</span> Excluded (Mask)
+                  </div>
+                  <div class="roi-type-option type-low" data-type="LOW_PRIORITY">
+                    <span style="color: #06b6d4;">●</span> Low Priority
+                  </div>
+                  <div class="roi-type-option type-high" data-type="HIGH_PRIORITY">
+                    <span style="color: #f59e0b;">●</span> High Priority
+                  </div>
+                </div>
+              </div>
+
+              <div>
+                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.2rem;">
+                  <label style="font-size: 0.72rem; color: var(--text-secondary);">Motion Sensitivity:</label>
+                  <span class="mono" id="roi-sensitivity-label" style="font-size: 0.72rem; font-weight: 700; color: #10b981;">1.00x</span>
+                </div>
+                <input type="range" id="roi-input-sensitivity" min="0.1" max="2.0" step="0.05" value="1.0" style="width: 100%; accent-color: #10b981; cursor: pointer;">
+              </div>
+
+              <button type="submit" id="btn-roi-save" class="btn-primary" style="padding: 0.35rem 0.75rem; font-size: 0.78rem; display: flex; align-items: center; justify-content: center; gap: 0.35rem; margin-top: 0.2rem;">
+                <span>💾 Save Region</span>
+              </button>
+            </form>
+
+            <!-- Configured Regions List -->
+            <div style="display: flex; flex-direction: column; gap: 0.4rem;">
+              <div style="display: flex; justify-content: space-between; align-items: center;">
+                <span style="font-size: 0.78rem; font-weight: 700; color: var(--text-primary);">Configured Spatial Regions:</span>
+                <span class="mono" id="roi-configured-count" style="font-size: 0.68rem; color: var(--text-muted);">0 active</span>
+              </div>
+              <div id="roi-configured-list" style="display: flex; flex-direction: column; gap: 0.5rem; max-height: 240px; overflow-y: auto;">
+                <div style="text-align: center; color: var(--text-muted); font-size: 0.74rem; padding: 1rem;">No spatial ROIs configured yet. Draw points on the camera frame to create one.</div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div style="background: rgba(15, 23, 42, 0.8); border-top: 1px solid var(--border-subtle); padding: 0.6rem 1.25rem; font-size: 0.68rem; color: var(--text-muted); display: flex; justify-content: space-between; align-items: center;">
+          <span>Notice: Spatial motion filtering suppresses or isolates pixel changes before contour detection. Does NOT track individual identity or perform facial recognition.</span>
+          <span style="color: var(--color-cyan); font-weight: 600;">SIH26187 Stage 12.3.7</span>
+        </div>
+      </div>
+    </div>
+
   `;
 
   // Attach event handlers
@@ -1750,6 +1876,58 @@ function setupLivePageEvents(container) {
       showToast('Environmental robustness refreshed', 'info', 1200);
     });
   }
+
+  // Stage 12.3.7: ROI Intelligence Modal Events
+  const closeRoiModalBtn = container.querySelector('#btn-close-roi-modal');
+  const roiModalBackdrop = container.querySelector('#camera-roi-modal');
+  const roiDrawingCanvas = container.querySelector('#roi-drawing-canvas');
+  const btnRoiUndo = container.querySelector('#btn-roi-undo');
+  const btnRoiClear = container.querySelector('#btn-roi-clear');
+  const btnRoiClosePoly = container.querySelector('#btn-roi-close-poly');
+  const btnRoiRefreshSnapshot = container.querySelector('#btn-roi-refresh-snapshot');
+  const roiFormCreate = container.querySelector('#roi-form-create');
+  const roiSensitivitySlider = container.querySelector('#roi-input-sensitivity');
+  const roiTypeOptions = container.querySelectorAll('.roi-type-option');
+
+  if (closeRoiModalBtn) closeRoiModalBtn.addEventListener('click', closeRoiModal);
+  if (roiModalBackdrop) {
+    roiModalBackdrop.addEventListener('click', (e) => {
+      if (e.target === roiModalBackdrop) closeRoiModal();
+    });
+  }
+
+  if (roiDrawingCanvas) {
+    roiDrawingCanvas.addEventListener('click', handleRoiCanvasClick);
+    roiDrawingCanvas.addEventListener('mousemove', handleRoiCanvasMouseMove);
+    roiDrawingCanvas.addEventListener('dblclick', handleRoiCanvasDblClick);
+  }
+
+  if (btnRoiUndo) btnRoiUndo.addEventListener('click', handleRoiUndo);
+  if (btnRoiClear) btnRoiClear.addEventListener('click', handleRoiClear);
+  if (btnRoiClosePoly) btnRoiClosePoly.addEventListener('click', handleRoiClosePoly);
+  if (btnRoiRefreshSnapshot) btnRoiRefreshSnapshot.addEventListener('click', refreshRoiSnapshot);
+
+  if (roiSensitivitySlider) {
+    roiSensitivitySlider.addEventListener('input', (e) => {
+      const val = parseFloat(e.target.value) || 1.0;
+      liveState.roiSensitivity = val;
+      const lbl = document.getElementById('roi-sensitivity-label');
+      if (lbl) lbl.textContent = `${val.toFixed(2)}x`;
+    });
+  }
+
+  roiTypeOptions.forEach((opt) => {
+    opt.addEventListener('click', () => {
+      roiTypeOptions.forEach((o) => o.classList.remove('selected'));
+      opt.classList.add('selected');
+      liveState.roiSelectedType = opt.getAttribute('data-type') || 'MONITORED';
+      drawRoiCanvas();
+    });
+  });
+
+  if (roiFormCreate) {
+    roiFormCreate.addEventListener('submit', handleSaveRoiSubmit);
+  }
 }
 
 function handleGlobalKeyDown(e) {
@@ -1761,6 +1939,7 @@ function handleGlobalKeyDown(e) {
     closeAnalyticsPreviewModal();
     closeCameraAnalyticsModal();
     closeTopologyModal();
+    closeRoiModal();
   }
 }
 
@@ -2068,6 +2247,7 @@ function renderCameraCardHtml(cam) {
           <div class="camera-card-title-group">
             <span class="camera-name" title="${escapeHtml(cam.camera_name)}">${escapeHtml(cam.camera_name)}</span>
             <span class="mono camera-id-pill">${escapeHtml(cam.camera_id)}</span>
+            <span class="mono roi-badge" id="roi-badge-${cam.camera_id}" style="font-size: 0.62rem; padding: 0.1rem 0.35rem; border-radius: 3px; background: rgba(16, 185, 129, 0.15); color: #10b981; border: 1px solid rgba(16, 185, 129, 0.3); display: none;">ROI: 0</span>
           </div>
           <button id="btn-fs-${cam.camera_id}" class="filter-btn btn-fullscreen" data-camera-id="${cam.camera_id}" title="Fullscreen view" style="padding: 0.15rem 0.45rem; font-size: 0.75rem; border-color: rgba(255,255,255,0.2);">
             ⛶
@@ -2142,6 +2322,9 @@ function renderCameraCardHtml(cam) {
               <span style="color: var(--color-cyan);" id="motion-fps-${cam.camera_id}">@ 0.0 fps</span>
             </div>
             <div style="display: flex; align-items: center; gap: 0.25rem;">
+              <button class="filter-btn btn-camera-roi" data-camera-id="${cam.camera_id}" style="padding: 0.12rem 0.35rem; font-size: 0.65rem; color: #10b981; border-color: rgba(16, 185, 129, 0.4);" title="Configure Region of Interest (ROI) polygon zones">
+                📐 ROI
+              </button>
               <button class="filter-btn btn-analytics-preview" data-camera-id="${cam.camera_id}" style="padding: 0.12rem 0.35rem; font-size: 0.65rem; color: var(--color-cyan); border-color: rgba(6, 182, 212, 0.4);" title="View real-time motion bounding boxes and mask">
                 🎯 Preview
               </button>
@@ -2316,6 +2499,10 @@ function attachStageHandlers(card, cam) {
   const analyticsBtn = card.querySelector(`.btn-camera-analytics[data-camera-id="${cid}"]`);
   if (analyticsBtn) {
     analyticsBtn.addEventListener('click', () => openCameraAnalyticsModal(cid));
+  }
+  const roiBtn = card.querySelector(`.btn-camera-roi[data-camera-id="${cid}"]`);
+  if (roiBtn) {
+    roiBtn.addEventListener('click', () => openRoiModal(cid));
   }
 
   // Snapshot loop for dense multi-camera grid (avoids HTTP/1.1 socket exhaustion)
@@ -3227,9 +3414,23 @@ function updateCameraCardMotionUI(cid, stats) {
       if (textEl) textEl.textContent = 'CLEAN';
     }
   }
+
+  // Stage 12.3.7: Update ROI badge count
+  const roiBadgeEl = document.getElementById(`roi-badge-${cid}`);
+  if (roiBadgeEl) {
+    const roiList = stats.rois || [];
+    if (roiList.length > 0) {
+      roiBadgeEl.textContent = `ROI: ${roiList.length}`;
+      roiBadgeEl.style.display = 'inline-block';
+    } else {
+      roiBadgeEl.style.display = 'none';
+    }
+  }
 }
 
 function resetCameraCardMotionUI(cid) {
+  const roiBadgeEl = document.getElementById(`roi-badge-${cid}`);
+  if (roiBadgeEl) roiBadgeEl.style.display = 'none';
   const badge = document.getElementById(`motion-badge-${cid}`);
   const pctEl = document.getElementById(`motion-pct-${cid}`);
   const cntEl = document.getElementById(`motion-cnt-${cid}`);
@@ -4674,3 +4875,485 @@ async function loadRobustnessData() {
     console.warn('Failed to load robustness data:', err);
   }
 }
+
+/* ─────────────────────────────────────────────────────────────────────────────
+ * Stage 12.3.7: ROI Intelligence & Spatial Motion Filtering Client Logic
+ * ───────────────────────────────────────────────────────────────────────────── */
+
+async function openRoiModal(cid) {
+  liveState.roiModalCameraId = cid;
+  liveState.roiDrawingPoints = [];
+  liveState.roiSelectedType = 'MONITORED';
+  liveState.roiSensitivity = 1.0;
+
+  const modal = document.getElementById('camera-roi-modal');
+  const cidTag = document.getElementById('roi-modal-cid');
+  const camNameEl = document.getElementById('roi-modal-camname');
+  const sensSlider = document.getElementById('roi-input-sensitivity');
+  const sensLabel = document.getElementById('roi-sensitivity-label');
+  const inputName = document.getElementById('roi-input-name');
+
+  const cam = liveState.cameras.find((c) => c.camera_id === cid);
+  if (cidTag) cidTag.textContent = cid;
+  if (camNameEl) camNameEl.textContent = cam ? cam.camera_name : 'Camera Feed';
+
+  if (sensSlider) sensSlider.value = '1.0';
+  if (sensLabel) sensLabel.textContent = '1.00x';
+  if (inputName) inputName.value = '';
+
+  // Reset type selector to MONITORED
+  const typeOpts = document.querySelectorAll('.roi-type-option');
+  typeOpts.forEach((opt) => {
+    if (opt.getAttribute('data-type') === 'MONITORED') {
+      opt.classList.add('selected');
+    } else {
+      opt.classList.remove('selected');
+    }
+  });
+
+  refreshRoiSnapshot();
+  updateRoiCoordsStatus('Click frame to place polygon points (min 3).');
+  updateRoiPointCount();
+
+  if (modal) modal.style.display = 'flex';
+
+  // Setup canvas size
+  setTimeout(() => initRoiCanvas(), 50);
+
+  // Load configured ROIs from server
+  await loadCameraRois(cid);
+
+  // Start polling ROI analytics
+  if (liveState.roiPollerTimer) clearInterval(liveState.roiPollerTimer);
+  liveState.roiPollerTimer = setInterval(() => pollRoiAnalytics(cid), 1200);
+}
+
+function closeRoiModal() {
+  liveState.roiModalCameraId = null;
+  liveState.roiDrawingPoints = [];
+  if (liveState.roiPollerTimer) {
+    clearInterval(liveState.roiPollerTimer);
+    liveState.roiPollerTimer = null;
+  }
+  const modal = document.getElementById('camera-roi-modal');
+  if (modal) modal.style.display = 'none';
+}
+
+function initRoiCanvas() {
+  const container = document.getElementById('roi-canvas-container');
+  const canvas = document.getElementById('roi-drawing-canvas');
+  if (!container || !canvas) return;
+
+  const rect = container.getBoundingClientRect();
+  canvas.width = rect.width || 560;
+  canvas.height = rect.height || 315;
+  drawRoiCanvas();
+}
+
+function refreshRoiSnapshot() {
+  const cid = liveState.roiModalCameraId;
+  const img = document.getElementById('roi-stage-snapshot');
+  if (img && cid) {
+    img.src = `/api/live/cameras/${cid}/frame?t=${Date.now()}`;
+    img.onload = () => initRoiCanvas();
+  }
+}
+
+function updateRoiCoordsStatus(text) {
+  const statusEl = document.getElementById('roi-coords-status');
+  if (statusEl) statusEl.textContent = text;
+}
+
+function updateRoiPointCount() {
+  const countEl = document.getElementById('roi-form-point-count');
+  if (countEl) {
+    const n = liveState.roiDrawingPoints.length;
+    countEl.textContent = `${n} points placed${n >= 3 ? ' (valid polygon)' : ''}`;
+  }
+}
+
+function handleRoiCanvasClick(e) {
+  const canvas = document.getElementById('roi-drawing-canvas');
+  if (!canvas) return;
+  const rect = canvas.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) return;
+
+  const rawX = (e.clientX - rect.left) / rect.width;
+  const rawY = (e.clientY - rect.top) / rect.height;
+  const normX = Math.max(0.0, Math.min(1.0, Math.round(rawX * 10000) / 10000));
+  const normY = Math.max(0.0, Math.min(1.0, Math.round(rawY * 10000) / 10000));
+
+  // If clicked near starting point and we have at least 3 points, close polygon
+  if (liveState.roiDrawingPoints.length >= 3) {
+    const p0 = liveState.roiDrawingPoints[0];
+    const dist = Math.hypot(normX - p0[0], normY - p0[1]);
+    if (dist < 0.04) {
+      updateRoiCoordsStatus('Polygon closed! Ready to save.');
+      drawRoiCanvas();
+      return;
+    }
+  }
+
+  if (liveState.roiDrawingPoints.length >= 32) {
+    showToast('Maximum 32 vertices reached', 'warning');
+    return;
+  }
+
+  liveState.roiDrawingPoints.push([normX, normY]);
+  updateRoiCoordsStatus(`Point ${liveState.roiDrawingPoints.length}: [${normX.toFixed(3)}, ${normY.toFixed(3)}]`);
+  updateRoiPointCount();
+  drawRoiCanvas();
+}
+
+function handleRoiCanvasMouseMove(e) {
+  if (liveState.roiDrawingPoints.length === 0) return;
+  const canvas = document.getElementById('roi-drawing-canvas');
+  if (!canvas) return;
+  const rect = canvas.getBoundingClientRect();
+  const rawX = (e.clientX - rect.left) / rect.width;
+  const rawY = (e.clientY - rect.top) / rect.height;
+  const normX = Math.max(0.0, Math.min(1.0, rawX));
+  const normY = Math.max(0.0, Math.min(1.0, rawY));
+  drawRoiCanvas([normX, normY]);
+}
+
+function handleRoiCanvasDblClick(e) {
+  e.preventDefault();
+  handleRoiClosePoly();
+}
+
+function handleRoiUndo() {
+  if (liveState.roiDrawingPoints.length > 0) {
+    liveState.roiDrawingPoints.pop();
+    updateRoiCoordsStatus(`Undid point. Remaining: ${liveState.roiDrawingPoints.length}`);
+    updateRoiPointCount();
+    drawRoiCanvas();
+  }
+}
+
+function handleRoiClear() {
+  liveState.roiDrawingPoints = [];
+  updateRoiCoordsStatus('Points cleared. Click frame to draw new region.');
+  updateRoiPointCount();
+  drawRoiCanvas();
+}
+
+function handleRoiClosePoly() {
+  if (liveState.roiDrawingPoints.length < 3) {
+    showToast('A polygon requires at least 3 vertices', 'warning');
+    return;
+  }
+  updateRoiCoordsStatus('Polygon closed and ready to save.');
+  drawRoiCanvas();
+}
+
+function drawRoiCanvas(mousePt = null) {
+  const canvas = document.getElementById('roi-drawing-canvas');
+  if (!canvas) return;
+  const ctx = canvas.getContext('2d');
+  const w = canvas.width;
+  const h = canvas.height;
+  ctx.clearRect(0, 0, w, h);
+
+  const typeColorMap = {
+    MONITORED: '#10b981',
+    EXCLUDED: '#f97316',
+    LOW_PRIORITY: '#06b6d4',
+    HIGH_PRIORITY: '#f59e0b',
+  };
+
+  // 1. Render all saved configured ROIs
+  (liveState.roiConfiguredList || []).forEach((roi) => {
+    if (!roi.polygon || roi.polygon.length < 3) return;
+    const color = typeColorMap[roi.region_type] || roi.color_hex || '#10b981';
+    ctx.beginPath();
+    const p0 = roi.polygon[0];
+    ctx.moveTo(p0[0] * w, p0[1] * h);
+    for (let i = 1; i < roi.polygon.length; i++) {
+      ctx.lineTo(roi.polygon[i][0] * w, roi.polygon[i][1] * h);
+    }
+    ctx.closePath();
+    ctx.fillStyle = roi.enabled ? `${color}30` : 'rgba(100, 116, 139, 0.15)';
+    ctx.fill();
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = roi.enabled ? color : '#64748b';
+    ctx.stroke();
+
+    // Small label tag
+    const lx = Math.max(4, Math.min(w - 90, p0[0] * w));
+    const ly = Math.max(14, Math.min(h - 6, p0[1] * h - 6));
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(lx - 2, ly - 10, 84, 13);
+    ctx.fillStyle = roi.enabled ? color : '#94a3b8';
+    ctx.font = '10px monospace';
+    ctx.fillText(`${roi.name.substring(0, 10)} [${roi.region_type.substring(0, 3)}]`, lx, ly);
+  });
+
+  // 2. Render active in-progress polygon
+  const pts = liveState.roiDrawingPoints;
+  if (!pts || pts.length === 0) return;
+
+  const activeColor = typeColorMap[liveState.roiSelectedType] || '#10b981';
+
+  // Fill if at least 3 points
+  if (pts.length >= 3) {
+    ctx.beginPath();
+    ctx.moveTo(pts[0][0] * w, pts[0][1] * h);
+    for (let i = 1; i < pts.length; i++) {
+      ctx.lineTo(pts[i][0] * w, pts[i][1] * h);
+    }
+    ctx.closePath();
+    ctx.fillStyle = `${activeColor}44`;
+    ctx.fill();
+  }
+
+  // Draw connecting edges
+  ctx.beginPath();
+  ctx.moveTo(pts[0][0] * w, pts[0][1] * h);
+  for (let i = 1; i < pts.length; i++) {
+    ctx.lineTo(pts[i][0] * w, pts[i][1] * h);
+  }
+  if (mousePt && pts.length > 0) {
+    ctx.lineTo(mousePt[0] * w, mousePt[1] * h);
+  }
+  ctx.lineWidth = 2;
+  ctx.strokeStyle = activeColor;
+  ctx.stroke();
+
+  // Draw vertex circles
+  pts.forEach((p, idx) => {
+    ctx.beginPath();
+    ctx.arc(p[0] * w, p[1] * h, 5, 0, Math.PI * 2);
+    ctx.fillStyle = idx === 0 ? '#38bdf8' : activeColor;
+    ctx.fill();
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = '#ffffff';
+    ctx.stroke();
+  });
+}
+
+async function loadCameraRois(cid) {
+  try {
+    const res = await fetch(`/api/live/cameras/${encodeURIComponent(cid)}/rois`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    liveState.roiConfiguredList = data.rois || [];
+    renderConfiguredRois(liveState.roiConfiguredList);
+    drawRoiCanvas();
+
+    // Update count in card badge
+    const badgeEl = document.getElementById(`roi-badge-${cid}`);
+    if (badgeEl) {
+      if (liveState.roiConfiguredList.length > 0) {
+        badgeEl.textContent = `ROI: ${liveState.roiConfiguredList.length}`;
+        badgeEl.style.display = 'inline-block';
+      } else {
+        badgeEl.style.display = 'none';
+      }
+    }
+  } catch (err) {
+    console.warn('Failed to load ROIs:', err);
+  }
+}
+
+function renderConfiguredRois(rois) {
+  const listEl = document.getElementById('roi-configured-list');
+  const countEl = document.getElementById('roi-configured-count');
+  if (!listEl) return;
+
+  if (countEl) countEl.textContent = `${rois.length} configured`;
+
+  if (!rois || rois.length === 0) {
+    listEl.innerHTML = `<div style="text-align: center; color: var(--text-muted); font-size: 0.74rem; padding: 1rem;">No spatial ROIs configured yet. Draw points on the camera frame to create one.</div>`;
+    return;
+  }
+
+  const typeBadgeMap = {
+    MONITORED: 'roi-badge-monitored',
+    EXCLUDED: 'roi-badge-excluded',
+    LOW_PRIORITY: 'roi-badge-low',
+    HIGH_PRIORITY: 'roi-badge-high',
+  };
+
+  listEl.innerHTML = rois.map((roi) => {
+    const badgeCls = typeBadgeMap[roi.region_type] || 'roi-badge-monitored';
+    const isEn = Boolean(roi.enabled);
+    return `
+      <div class="roi-card-item" id="roi-item-${escapeHtml(roi.roi_id)}">
+        <div class="roi-card-header">
+          <div class="roi-card-title">
+            <span class="roi-badge-pill ${badgeCls}">${escapeHtml(roi.region_type)}</span>
+            <span style="font-size: 0.82rem; font-weight: 700; color: var(--text-primary);">${escapeHtml(roi.name)}</span>
+            <span class="mono" style="font-size: 0.65rem; color: var(--text-muted);">(${roi.vertices_count || (roi.polygon ? roi.polygon.length : 0)} pts)</span>
+          </div>
+          <div style="display: flex; align-items: center; gap: 0.4rem;">
+            <button class="filter-btn btn-toggle-roi" data-roi-id="${escapeHtml(roi.roi_id)}" data-enabled="${isEn ? 'true' : 'false'}" style="padding: 0.15rem 0.45rem; font-size: 0.68rem; color: ${isEn ? '#10b981' : '#94a3b8'}; border-color: ${isEn ? 'rgba(16, 185, 129, 0.4)' : 'rgba(148, 163, 184, 0.3)'};">
+              ${isEn ? '✓ Active' : '✕ Disabled'}
+            </button>
+            <button class="filter-btn btn-delete-roi" data-roi-id="${escapeHtml(roi.roi_id)}" style="padding: 0.15rem 0.45rem; font-size: 0.68rem; color: #f97316; border-color: rgba(249, 115, 22, 0.4);" title="Delete ROI">
+              🗑
+            </button>
+          </div>
+        </div>
+
+        <div class="roi-card-stats" id="roi-stats-${escapeHtml(roi.roi_id)}">
+          <span style="color: var(--text-muted);">Sens: ${(roi.sensitivity || 1.0).toFixed(2)}x</span>
+          <div class="roi-stat-meter">
+            <div class="roi-stat-fill" id="roi-meter-${escapeHtml(roi.roi_id)}" style="width: 0%; background: #10b981;"></div>
+          </div>
+          <span class="mono" id="roi-energy-${escapeHtml(roi.roi_id)}" style="color: #10b981; font-weight: 700;">0.0</span>
+          <span class="mono" id="roi-trend-${escapeHtml(roi.roi_id)}" style="color: var(--text-secondary); margin-left: 0.4rem;">→ STABLE</span>
+        </div>
+      </div>
+    `;
+  }).join('');
+
+  // Attach button events
+  listEl.querySelectorAll('.btn-toggle-roi').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const roiId = btn.getAttribute('data-roi-id');
+      const curEn = btn.getAttribute('data-enabled') === 'true';
+      await toggleRoiEnabled(roiId, curEn);
+    });
+  });
+
+  listEl.querySelectorAll('.btn-delete-roi').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const roiId = btn.getAttribute('data-roi-id');
+      await deleteRoi(roiId);
+    });
+  });
+}
+
+async function handleSaveRoiSubmit(e) {
+  e.preventDefault();
+  const cid = liveState.roiModalCameraId;
+  if (!cid) return;
+
+  const nameInput = document.getElementById('roi-input-name');
+  const name = nameInput ? nameInput.value.trim() : '';
+
+  if (!name) {
+    showToast('Region name is required', 'warning');
+    return;
+  }
+
+  if (liveState.roiDrawingPoints.length < 3) {
+    showToast('At least 3 vertex points are required for a spatial region', 'warning');
+    return;
+  }
+
+  const payload = {
+    name: name,
+    polygon: liveState.roiDrawingPoints,
+    region_type: liveState.roiSelectedType || 'MONITORED',
+    sensitivity: liveState.roiSensitivity || 1.0,
+    enabled: true,
+  };
+
+  try {
+    const res = await fetch(`/api/live/cameras/${encodeURIComponent(cid)}/rois`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+
+    if (!res.ok) {
+      const err = await res.json();
+      throw new Error(err.detail || `HTTP ${res.status}`);
+    }
+
+    const created = await res.json();
+    showToast(`ROI '${created.name}' created successfully`, 'success');
+
+    // Reset input and drawn points
+    if (nameInput) nameInput.value = '';
+    liveState.roiDrawingPoints = [];
+    updateRoiCoordsStatus('Region saved. Click frame to create another.');
+    updateRoiPointCount();
+
+    // Reload list and redraw canvas
+    await loadCameraRois(cid);
+  } catch (err) {
+    showToast(`Failed to save ROI: ${err.message}`, 'error');
+  }
+}
+
+async function deleteRoi(roiId) {
+  const cid = liveState.roiModalCameraId;
+  if (!cid || !roiId) return;
+
+  try {
+    const res = await fetch(`/api/live/cameras/${encodeURIComponent(cid)}/rois/${encodeURIComponent(roiId)}`, {
+      method: 'DELETE',
+    });
+    if (!res.ok) {
+      const err = await res.json();
+      throw new Error(err.detail || `HTTP ${res.status}`);
+    }
+    showToast(`ROI '${roiId}' removed`, 'info');
+    await loadCameraRois(cid);
+  } catch (err) {
+    showToast(`Failed to delete ROI: ${err.message}`, 'error');
+  }
+}
+
+async function toggleRoiEnabled(roiId, isCurrentlyEnabled) {
+  const cid = liveState.roiModalCameraId;
+  if (!cid || !roiId) return;
+
+  const action = isCurrentlyEnabled ? 'disable' : 'enable';
+  try {
+    const res = await fetch(`/api/live/cameras/${encodeURIComponent(cid)}/rois/${encodeURIComponent(roiId)}/${action}`, {
+      method: 'POST',
+    });
+    if (!res.ok) {
+      const err = await res.json();
+      throw new Error(err.detail || `HTTP ${res.status}`);
+    }
+    showToast(`ROI ${isCurrentlyEnabled ? 'disabled' : 'enabled'}`, 'info');
+    await loadCameraRois(cid);
+  } catch (err) {
+    showToast(`Failed to toggle ROI: ${err.message}`, 'error');
+  }
+}
+
+async function pollRoiAnalytics(cid) {
+  if (!cid || liveState.roiModalCameraId !== cid) return;
+
+  try {
+    const res = await fetch(`/api/live/cameras/${encodeURIComponent(cid)}/rois/analytics`);
+    if (!res.ok) return;
+    const data = await res.json();
+    const analyticsList = data.rois || [];
+
+    analyticsList.forEach((stat) => {
+      const roiId = stat.roi_id;
+      const energyEl = document.getElementById(`roi-energy-${roiId}`);
+      const meterEl = document.getElementById(`roi-meter-${roiId}`);
+      const trendEl = document.getElementById(`roi-trend-${roiId}`);
+
+      const energy = Number(stat.motion_energy || 0);
+      const isDet = Boolean(stat.motion_detected);
+
+      if (energyEl) {
+        energyEl.textContent = `${energy.toFixed(1)}`;
+        energyEl.style.color = isDet ? '#f59e0b' : '#10b981';
+      }
+      if (meterEl) {
+        meterEl.style.width = `${Math.min(100, Math.max(0, energy))}%`;
+        meterEl.style.background = isDet ? '#f59e0b' : '#10b981';
+      }
+      if (trendEl) {
+        const tr = stat.activity_trend || 'STABLE';
+        const trMap = {
+          INCREASING: '↑ INC',
+          DECREASING: '↓ DEC',
+          STABLE: '→ STABLE',
+        };
+        trendEl.textContent = trMap[tr] || tr;
+      }
+    });
+  } catch (_) {}
+}
+

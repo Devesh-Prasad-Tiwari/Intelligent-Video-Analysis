@@ -53,3 +53,4 @@ def test_baseline_recovery_analyzer_method():
     assert result.scenario_type == "CAMERA_VIBRATION"
     assert result.maximum_baseline_deviation == 25.0
     assert result.time_to_normal_classification_sec == 0.5
+

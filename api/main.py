@@ -1765,6 +1765,34 @@ class RobustnessConfigUpdate(BaseModel):
     auto_evaluate_on_startup: Optional[bool] = None
 
 
+class ROICreateRequest(BaseModel):
+    name: str = Field(..., min_length=1, max_length=64)
+    polygon: list[list[float]] = Field(..., min_length=3, max_length=32)
+    region_type: Optional[str] = Field("MONITORED")
+    sensitivity: Optional[float] = Field(1.0, ge=0.1, le=2.0)
+    enabled: Optional[bool] = Field(True)
+
+ROICreateRequest.model_rebuild()
+
+
+class ROIUpdateRequest(BaseModel):
+    name: Optional[str] = Field(None, min_length=1, max_length=64)
+    polygon: Optional[list[list[float]]] = Field(None, min_length=3, max_length=32)
+    region_type: Optional[str] = Field(None)
+    sensitivity: Optional[float] = Field(None, ge=0.1, le=2.0)
+    enabled: Optional[bool] = None
+
+ROIUpdateRequest.model_rebuild()
+
+
+class ROIPreviewRequest(BaseModel):
+    test_polygon: Optional[list[list[float]]] = None
+    region_type: Optional[str] = Field("MONITORED")
+    name: Optional[str] = Field("Preview Region")
+
+ROIPreviewRequest.model_rebuild()
+
+
 @api_router.get("/live/cameras/{camera_id}/motion-energy")
 def get_camera_motion_energy_endpoint(camera_id: str):
     """
@@ -2285,6 +2313,192 @@ def update_robustness_config_endpoint(req: RobustnessConfigUpdate):
     """
     updates = {k: v for k, v in (req.model_dump() if hasattr(req, "model_dump") else req.dict()).items() if v is not None}
     return motion_analytics_manager.update_robustness_config(updates=updates)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Stage 12.3.7: ROI Intelligence & Spatial Motion Filtering Endpoints
+# ─────────────────────────────────────────────────────────────────────────────
+
+@api_router.get("/live/cameras/{camera_id}/rois")
+def list_camera_rois_endpoint(camera_id: str, enabled_only: bool = Query(False)):
+    """
+    Retrieve all configured Regions of Interest (ROIs) for a camera.
+    """
+    try:
+        valid_cid = validate_camera_id(camera_id)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    rois = motion_analytics_manager.list_camera_rois(valid_cid, enabled_only=enabled_only)
+    return {
+        "camera_id": valid_cid,
+        "count": len(rois),
+        "rois": rois,
+    }
+
+
+@api_router.post("/live/cameras/{camera_id}/rois", status_code=201)
+def create_camera_roi_endpoint(camera_id: str, req: ROICreateRequest):
+    """
+    Create a new spatial ROI on a camera feed.
+    Enforces normalized geometry [0.0, 1.0], minimum 3 vertices, non-self-intersection,
+    and non-duplicate region names.
+    """
+    try:
+        valid_cid = validate_camera_id(camera_id)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    try:
+        roi = motion_analytics_manager.create_camera_roi(
+            camera_id=valid_cid,
+            name=req.name,
+            polygon=req.polygon,
+            region_type=req.region_type or "MONITORED",
+            sensitivity=req.sensitivity if req.sensitivity is not None else 1.0,
+            enabled=req.enabled if req.enabled is not None else True,
+        )
+        return roi
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to create ROI: {e}")
+
+
+@api_router.get("/live/cameras/{camera_id}/rois/analytics")
+def get_camera_roi_analytics_endpoint(camera_id: str):
+    """
+    Retrieve real-time independent quantitative motion analytics for each configured ROI.
+    """
+    try:
+        valid_cid = validate_camera_id(camera_id)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    analytics = motion_analytics_manager.get_camera_roi_analytics(valid_cid)
+    return {
+        "camera_id": valid_cid,
+        "timestamp": datetime.datetime.now().isoformat(),
+        "total_rois": len(analytics),
+        "rois": analytics,
+    }
+
+
+@api_router.post("/live/cameras/{camera_id}/rois/preview")
+def generate_roi_preview_endpoint(camera_id: str, req: Optional[ROIPreviewRequest] = None):
+    """
+    Generate a preview frame with ROI overlay for real-time visual feedback during editing.
+    """
+    try:
+        valid_cid = validate_camera_id(camera_id)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    test_poly = req.test_polygon if req and req.test_polygon else None
+    rtype = req.region_type if req and req.region_type else "MONITORED"
+    rname = req.name if req and req.name else "Preview Region"
+
+    try:
+        jpeg_bytes = motion_analytics_manager.generate_roi_preview(
+            camera_id=valid_cid,
+            test_polygon=test_poly,
+            region_type=rtype,
+            name=rname,
+        )
+        if not jpeg_bytes:
+            raise HTTPException(status_code=500, detail="Could not render preview frame.")
+        return Response(content=jpeg_bytes, media_type="image/jpeg")
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Preview rendering failed: {e}")
+
+
+@api_router.get("/live/cameras/{camera_id}/rois/{roi_id}")
+def get_camera_roi_endpoint(camera_id: str, roi_id: str):
+    """
+    Retrieve details and polygon definition of a specific ROI.
+    """
+    try:
+        valid_cid = validate_camera_id(camera_id)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    roi = motion_analytics_manager.get_camera_roi(valid_cid, roi_id)
+    if not roi:
+        raise HTTPException(status_code=404, detail=f"ROI '{roi_id}' not found for camera '{valid_cid}'.")
+    return roi
+
+
+@api_router.put("/live/cameras/{camera_id}/rois/{roi_id}")
+def update_camera_roi_endpoint(camera_id: str, roi_id: str, req: ROIUpdateRequest):
+    """
+    Update parameters or polygon coordinates of an existing ROI.
+    """
+    try:
+        valid_cid = validate_camera_id(camera_id)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    updates = {k: v for k, v in (req.model_dump() if hasattr(req, "model_dump") else req.dict()).items() if v is not None}
+    if not updates:
+        raise HTTPException(status_code=400, detail="No fields provided to update.")
+
+    try:
+        updated = motion_analytics_manager.update_camera_roi(valid_cid, roi_id, updates)
+        return updated
+    except KeyError:
+        raise HTTPException(status_code=404, detail=f"ROI '{roi_id}' not found.")
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to update ROI: {e}")
+
+
+@api_router.delete("/live/cameras/{camera_id}/rois/{roi_id}")
+def delete_camera_roi_endpoint(camera_id: str, roi_id: str):
+    """
+    Delete a configured ROI and invalidate spatial cache.
+    """
+    try:
+        valid_cid = validate_camera_id(camera_id)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    ok = motion_analytics_manager.delete_camera_roi(valid_cid, roi_id)
+    if not ok:
+        raise HTTPException(status_code=404, detail=f"ROI '{roi_id}' not found.")
+    return {
+        "deleted": True,
+        "roi_id": roi_id,
+        "camera_id": valid_cid,
+        "message": f"ROI '{roi_id}' successfully removed.",
+    }
+
+
+@api_router.post("/live/cameras/{camera_id}/rois/{roi_id}/enable")
+def enable_camera_roi_endpoint(camera_id: str, roi_id: str):
+    """
+    Enable a previously disabled ROI.
+    """
+    try:
+        valid_cid = validate_camera_id(camera_id)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    try:
+        return motion_analytics_manager.set_camera_roi_enabled(valid_cid, roi_id, True)
+    except KeyError:
+        raise HTTPException(status_code=404, detail=f"ROI '{roi_id}' not found.")
+
+
+@api_router.post("/live/cameras/{camera_id}/rois/{roi_id}/disable")
+def disable_camera_roi_endpoint(camera_id: str, roi_id: str):
+    """
+    Disable an active ROI without deleting its polygon definition.
+    """
+    try:
+        valid_cid = validate_camera_id(camera_id)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    try:
+        return motion_analytics_manager.set_camera_roi_enabled(valid_cid, roi_id, False)
+    except KeyError:
+        raise HTTPException(status_code=404, detail=f"ROI '{roi_id}' not found.")
+
 
 
 

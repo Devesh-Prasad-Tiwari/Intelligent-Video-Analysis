@@ -79,3 +79,4 @@ def test_robustness_config_endpoints():
     assert put_resp.status_code == 200
     updated = put_resp.json()
     assert updated["default_intensity"] == 0.6
+

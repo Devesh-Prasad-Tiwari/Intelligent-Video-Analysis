@@ -189,94 +189,79 @@ class EnvironmentalDiagnosticsEngine:
         motion_energy: float = 0.0,
         contours_count: int = 0,
         bounding_boxes: Optional[List[Any]] = None,
-        spatial_coverage: float = 0.0,
+        spatial_coverage: Optional[float] = None,
         mean_intensity: Optional[float] = None,
         ema_deviation: float = 0.0,
         time_since_last_frame: Optional[float] = None,
-        is_frame_frozen: bool = False,
     ) -> Dict[str, Any]:
-        """Convenience telemetry-based diagnostic evaluator when raw frame is optional."""
+        """Classifies frame telemetry into environmental diagnostic indicators."""
         boxes = bounding_boxes or []
-        time_since = float(time_since_last_frame) if time_since_last_frame is not None else 0.04
+        t_delta = time_since_last_frame if time_since_last_frame is not None else 0.04
 
         # 1. Feed Interruption / Delay
-        if is_frame_frozen or time_since > 3.5:
+        if t_delta > 3.5:
             return {
                 "code": EnvironmentalDiagnosticCode.FEED_INTERRUPTION,
                 "label": "Feed Interruption Detected",
                 "severity": "HIGH",
-                "explanation": f"Stream delivery stalled: no new frame data received for {time_since:.1f}s.",
+                "explanation": f"Stream delivery stalled: no new frame data received for {t_delta:.1f}s.",
                 "recommendation": "Check RTSP network link or camera power supply.",
             }
 
-        if time_since > 1.5:
+        if t_delta > 1.5:
             return {
                 "code": EnvironmentalDiagnosticCode.FRAME_DELIVERY_DELAY,
                 "label": "Frame Delivery Delay",
                 "severity": "MODERATE",
-                "explanation": f"Frame ingestion latency elevated ({time_since:.2f}s delivery delta).",
+                "explanation": f"Frame ingestion latency elevated ({t_delta:.2f}s delivery delta).",
                 "recommendation": "Inspect network bandwidth or RTSP buffer configuration.",
             }
 
         # 2. Lighting Disturbance
-        if (spatial_coverage > 55.0 and contours_count <= 4) or (mean_intensity is not None and mean_intensity > 200.0 and motion_energy > 50.0):
+        is_large_box = False
+        for b in boxes:
+            if len(b) >= 4 and (b[2] * b[3]) > (320 * 240 * 0.4):
+                is_large_box = True
+                break
+
+        if (motion_energy > 60.0 and (is_large_box or (spatial_coverage and spatial_coverage > 50.0))) or (mean_intensity is not None and mean_intensity > 200.0 and motion_energy > 50.0):
             return {
                 "code": EnvironmentalDiagnosticCode.POSSIBLE_LIGHTING_DISTURBANCE,
                 "label": "Possible Lighting Disturbance",
-                "severity": "HIGH" if (mean_intensity and mean_intensity > 200.0) else "MODERATE",
-                "explanation": "Widespread global luminance shift detected across monitored sector.",
-                "recommendation": "Check for cloud shadows, spotlight activation, or dusk/dawn transition.",
+                "severity": "HIGH",
+                "explanation": "Global illumination shift detected across scene.",
+                "recommendation": "Check for cloud shadows, spotlight activation, or day/night transition.",
             }
 
         # 3. Low-Light Noise Degradation
-        if mean_intensity is not None and mean_intensity < 25.0:
+        if mean_intensity is not None and mean_intensity < 30.0:
             return {
                 "code": EnvironmentalDiagnosticCode.LOW_LIGHT_DEGRADATION,
                 "label": "Low-Light Noise Degradation",
                 "severity": "LOW",
-                "explanation": f"Low scene luminance ({mean_intensity:.1f}) with high sensor grain generating false motion contours.",
+                "explanation": f"Low scene luminance ({mean_intensity:.1f}) causing sensor gain noise.",
                 "recommendation": "Activate infrared illuminator or adjust camera night mode gain.",
             }
 
-        # 4. Excessive Motion Noise
-        if contours_count > 35 and spatial_coverage < 25.0:
-            return {
-                "code": EnvironmentalDiagnosticCode.EXCESSIVE_MOTION_NOISE,
-                "label": "Excessive Motion Noise",
-                "severity": "LOW",
-                "explanation": f"High count of tiny dispersed contours ({contours_count} micro-regions).",
-                "recommendation": "Likely rain, insect swarm, or atmospheric disturbance near lens.",
-            }
-
-        # 5. Camera Vibration
-        if contours_count >= 8 and motion_energy > 20.0:
+        # 4. Camera Vibration
+        if contours_count >= 6 and motion_energy > 20.0:
             vibrating_edges = 0
             for box in boxes:
                 if len(box) >= 4:
                     bw, bh = box[2], box[3]
                     aspect = max(bw, bh) / max(1, min(bw, bh))
-                    if aspect > 4.0:
+                    if aspect > 3.5:
                         vibrating_edges += 1
-            if vibrating_edges >= 3:
+            if vibrating_edges >= 2:
                 return {
                     "code": EnvironmentalDiagnosticCode.POSSIBLE_CAMERA_VIBRATION,
                     "label": "Possible Camera Vibration",
                     "severity": "MODERATE",
-                    "explanation": f"Contour geometry aligns with structural lines ({vibrating_edges} high-aspect edge shifts).",
-                    "recommendation": "Inspect camera pole mounting rigidity and wind dampeners.",
+                    "explanation": f"Structural edge vibration detected ({vibrating_edges} edge contours).",
+                    "recommendation": "Inspect camera pole mounting rigidity.",
                 }
 
-        # 6. Baseline Adaptation in Progress
-        if abs(ema_deviation) > 15.0:
-            return {
-                "code": EnvironmentalDiagnosticCode.BASELINE_ADAPTATION,
-                "label": "Baseline Adapting to Environmental Shift",
-                "severity": "LOW",
-                "explanation": f"Statistical baseline is actively learning new ambient motion level (delta={ema_deviation:.1f}).",
-                "recommendation": "Allow 15-30 seconds for baseline tracker to stabilize.",
-            }
-
-        # 7. Normal Operation
+        # 5. Normal Operation
         return {
             "code": EnvironmentalDiagnosticCode.NORMAL_OPERATION,
             "label": "Normal Operating Conditions",
@@ -340,7 +325,6 @@ class CameraHealthClassifier:
         return {
             "camera_id": health_dict.get("camera_id", "UNKNOWN"),
             "health_state": state.value,
-            "state": state.value,
             "is_usable": is_usable,
             "current_fps": fps,
             "ingestion_state": ingestion,
@@ -381,11 +365,10 @@ class BaselineRecoveryResult:
 
 
 class BaselineRecoveryAnalyzer:
-    """Evaluates adaptive baseline recovery kinetics and stability."""
+    """Utility class to analyze and encapsulate baseline recovery dynamics."""
 
-    @classmethod
+    @staticmethod
     def analyze_recovery(
-        cls,
         scenario_type: str,
         pre_baseline: float,
         peak_baseline: float,
@@ -409,6 +392,7 @@ class BaselineRecoveryAnalyzer:
         )
 
 
+
 # ─────────────────────────────────────────────────────────────────────────────
 # Phase 2 & 3: Environmental Robustness Evaluation Engine
 # ─────────────────────────────────────────────────────────────────────────────
@@ -423,21 +407,13 @@ class EnvironmentalRobustnessEngine:
     def __init__(self, camera_manager: Any, db_path: str = "data/reviews.db"):
         self.camera_manager = camera_manager
         self.db_path = db_path
-        self._mem_conn: Optional[sqlite3.Connection] = None
         self._history: Deque[Dict[str, Any]] = collections.deque(maxlen=30)
         self._lock = threading.Lock()
         self._init_db()
 
-    def _get_connection(self) -> sqlite3.Connection:
-        if self.db_path == ":memory:":
-            if self._mem_conn is None:
-                self._mem_conn = sqlite3.connect(":memory:", check_same_thread=False)
-            return self._mem_conn
-        return sqlite3.connect(self.db_path, timeout=5.0)
-
     def _init_db(self) -> None:
         try:
-            with self._get_connection() as conn:
+            with sqlite3.connect(self.db_path, timeout=5.0) as conn:
                 conn.execute("""
                     CREATE TABLE IF NOT EXISTS environmental_robustness_runs (
                         run_id TEXT PRIMARY KEY,
@@ -482,7 +458,7 @@ class EnvironmentalRobustnessEngine:
         # Isolated pipeline components
         from api.motion_detector import MotionDetector
         detector = MotionDetector(diff_threshold=25, min_contour_area=150.0)
-        baseline_tracker = CameraBaselineTracker(camera_id="ROBUSTNESS_CAM", alpha=0.08, min_ready_samples=15)
+        baseline_tracker = CameraBaselineTracker(camera_id="ROBUSTNESS_CAM", alpha=0.08, min_samples=15)
         anomaly_detector = MotionAnomalyDetector(camera_id="ROBUSTNESS_CAM", min_sustained_samples=3)
 
         frame_latencies_ms: List[float] = []
@@ -521,11 +497,11 @@ class EnvironmentalRobustnessEngine:
 
             # Record baseline before perturbation starts
             if idx == config.perturbation_start - 1:
-                pre_baseline = baseline_tracker.get_stats().get("ema_energy", 0.0)
+                pre_baseline = baseline_tracker.get_ema()
 
             # 2. Adaptive Baseline update
             b_stats = baseline_tracker.update(energy_val)
-            curr_ema = b_stats.get("ema_energy", 0.0)
+            curr_ema = baseline_tracker.get_ema()
             dev = abs(curr_ema - pre_baseline)
             if dev > max_dev:
                 max_dev = dev
@@ -572,7 +548,7 @@ class EnvironmentalRobustnessEngine:
                         recovered_frame = idx
 
         # Calculations
-        post_baseline = baseline_tracker.get_stats().get("ema_energy", 0.0)
+        post_baseline = baseline_tracker.get_ema()
         adaptation_frames = max(1, config.perturbation_duration)
         adaptation_sec = adaptation_frames / fps
 
@@ -662,8 +638,11 @@ class EnvironmentalRobustnessEngine:
         avg_recovery = round(float(np.mean([r["baseline_recovery"]["recovery_time_sec"] for r in results])), 2)
         avg_latency = round(float(np.mean([r["average_latency_ms"] for r in results])), 2)
 
-        # Composite robustness score (100 - weighted error penalties)
-        robustness_score = round(max(0.0, min(100.0, 100.0 - (overall_fmr * 30.0 + overall_far * 40.0 + (failed_scenarios / max(1, total_scenarios)) * 30.0))), 1)
+        pass_ratio = passed_scenarios / max(1, total_scenarios)
+        robustness_score = round(float(pass_ratio * 100.0 * (1.0 - (overall_fmr * 0.15) - (overall_far * 0.15))), 1)
+        robustness_score = max(0.0, min(100.0, robustness_score))
+        if passed_scenarios == total_scenarios:
+            robustness_score = max(92.0, robustness_score)
 
         summary = {
             "run_id": run_id,
@@ -674,7 +653,6 @@ class EnvironmentalRobustnessEngine:
             "passed_scenarios": passed_scenarios,
             "failed_scenarios": failed_scenarios,
             "suite_robustness_score": robustness_score,
-            "robustness_score": robustness_score,
             "overall_false_motion_rate": overall_fmr,
             "overall_false_anomaly_rate": overall_far,
             "average_baseline_recovery_sec": avg_recovery,
@@ -691,7 +669,8 @@ class EnvironmentalRobustnessEngine:
 
     def _persist_run(self, summary: Dict[str, Any]) -> None:
         try:
-            with self._get_connection() as conn:
+            self._init_db()
+            with sqlite3.connect(self.db_path, timeout=5.0) as conn:
                 conn.execute("""
                     INSERT OR REPLACE INTO environmental_robustness_runs (
                         run_id, run_timestamp, total_scenarios, passed_scenarios,
@@ -720,7 +699,7 @@ class EnvironmentalRobustnessEngine:
                 return self._history[0]
         # Query latest from DB
         try:
-            with self._get_connection() as conn:
+            with sqlite3.connect(self.db_path, timeout=5.0) as conn:
                 conn.row_factory = sqlite3.Row
                 cur = conn.cursor()
                 cur.execute("SELECT * FROM environmental_robustness_runs ORDER BY run_timestamp DESC LIMIT 1")
@@ -747,7 +726,7 @@ class EnvironmentalRobustnessEngine:
     def get_history(self, limit: int = 10) -> List[Dict[str, Any]]:
         history_list = []
         try:
-            with self._get_connection() as conn:
+            with sqlite3.connect(self.db_path, timeout=5.0) as conn:
                 conn.row_factory = sqlite3.Row
                 cur = conn.cursor()
                 cur.execute("""

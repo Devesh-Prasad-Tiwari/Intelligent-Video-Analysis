@@ -595,3 +595,4 @@ class EnvironmentalScenarioGenerator:
 
         meta["is_perturbed"] = meta["perturbation_active"]
         return out_f, meta
+

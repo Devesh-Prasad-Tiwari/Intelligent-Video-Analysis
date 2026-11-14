@@ -46,6 +46,7 @@ class CameraBaselineTracker:
         alpha: float = 0.05,
         min_ready_samples: int = 60,
         buffer_size: int = 300,
+        min_samples: Optional[int] = None,
     ):
         """
         Args:
@@ -56,7 +57,8 @@ class CameraBaselineTracker:
         """
         self.camera_id = camera_id
         self.alpha = float(max(0.001, min(1.0, alpha)))
-        self.min_ready_samples = max(10, int(min_ready_samples))
+        effective_ready = min_samples if min_samples is not None else min_ready_samples
+        self.min_ready_samples = max(10, int(effective_ready))
         self.buffer_size = max(20, int(buffer_size))
 
         self._history: Deque[float] = collections.deque(maxlen=self.buffer_size)
@@ -117,6 +119,15 @@ class CameraBaselineTracker:
         """Return thread-safe current baseline statistics."""
         with self._lock:
             return self._compute_stats_unlocked()
+
+    def get_baseline(self) -> Dict[str, Any]:
+        """Alias for get_stats()."""
+        return self.get_stats()
+
+    def get_ema(self) -> float:
+        """Return thread-safe current EMA baseline energy."""
+        with self._lock:
+            return float(self._ema if self._ema is not None else 0.0)
 
     def _compute_stats_unlocked(self) -> Dict[str, Any]:
         """Compute robust baseline statistics from history buffer (assumes lock is held)."""

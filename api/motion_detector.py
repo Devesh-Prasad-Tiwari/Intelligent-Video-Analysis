@@ -81,6 +81,17 @@ from api.environmental_robustness import (
     CameraHealthState,
     BaselineRecoveryAnalyzer,
 )
+from api.roi_manager import (
+    CameraROI,
+    RegionType,
+    ROIManager,
+    roi_manager,
+    validate_polygon_geometry,
+)
+from api.spatial_motion_filter import (
+    SpatialMotionFilter,
+    spatial_motion_filter,
+)
 
 log = logging.getLogger("sih26187.motion")
 
@@ -135,6 +146,7 @@ class MotionDetector:
         frame_seq: int = 0,
         camera_id: str = "unknown",
         analysis_fps: float = 0.0,
+        spatial_filter: Optional[Any] = None,
     ) -> Dict[str, Any]:
         """
         Process a single video frame and compute motion and quantitative energy statistics.
@@ -246,8 +258,27 @@ class MotionDetector:
             kernel = cv2.getStructuringElement(cv2.MORPH_RECT, self.morph_kernel_size)
             thresh_clean = cv2.morphologyEx(thresh, cv2.MORPH_OPEN, kernel)
 
-            # 7. Find motion contours
-            contours, _ = cv2.findContours(thresh_clean, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+            # Stage 12.3.7: Spatial Motion Filtering (ROI Intelligence)
+            eff_diff = diff
+            eff_thresh = thresh_clean
+            roi_results = []
+            has_rois = False
+
+            if spatial_filter is not None:
+                f_res = spatial_filter.filter_motion(
+                    camera_id=camera_id,
+                    diff=diff,
+                    thresh_mask=thresh_clean,
+                    analysis_shape=(self.analysis_width, self.analysis_height),
+                )
+                if f_res.get("has_rois", False):
+                    has_rois = True
+                    eff_diff = f_res["filtered_diff"]
+                    eff_thresh = f_res["filtered_thresh"]
+                    roi_results = f_res.get("rois", [])
+
+            # 7. Find motion contours on effective (spatially filtered) threshold mask
+            contours, _ = cv2.findContours(eff_thresh, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
 
             valid_contours = []
             largest_area = 0.0
@@ -266,11 +297,11 @@ class MotionDetector:
                     # Draw amber bounding rectangle on annotated frame
                     cv2.rectangle(annotated, (x, y), (x + w, y + h), (0, 165, 255), 2)
 
-            # 8. Compute metrics via MotionEnergyCalculator
+            # 8. Compute metrics via MotionEnergyCalculator on filtered outputs
             total_pixels = self.analysis_width * self.analysis_height
             energy_metrics = self.energy_calculator.compute_all(
-                diff=diff,
-                mask=thresh_clean,
+                diff=eff_diff,
+                mask=eff_thresh,
                 contours=valid_contours,
                 total_pixels=total_pixels,
             )
@@ -284,11 +315,16 @@ class MotionDetector:
             motion_detected = (motion_percentage >= self.motion_percentage_threshold) and (contour_count > 0)
             motion_state = "MOTION_DETECTED" if motion_detected else "NO_MOTION"
 
+            # Draw ROI overlays onto annotated frame if spatial filter active
+            if spatial_filter is not None and has_rois:
+                annotated = spatial_filter.annotate_rois_on_frame(annotated, camera_id, roi_analytics=roi_results)
+
             # Overlay HUD telemetry on annotated frame
             color = (0, 165, 255) if motion_detected else (0, 255, 0)
+            roi_tag = f" | ROIs: {len(roi_results)}" if has_rois else ""
             cv2.putText(
                 annotated,
-                f"Energy: {motion_energy:.1f} [{motion_intensity}] | Motion: {motion_percentage:.2f}%",
+                f"Energy: {motion_energy:.1f} [{motion_intensity}] | Motion: {motion_percentage:.2f}%{roi_tag}",
                 (10, 20),
                 cv2.FONT_HERSHEY_SIMPLEX,
                 0.45,
@@ -309,7 +345,7 @@ class MotionDetector:
 
             # 9. Update state
             self.prev_gray = blurred
-            self.latest_mask = thresh_clean
+            self.latest_mask = eff_thresh
             self.latest_annotated = annotated
 
             stats = {
@@ -329,6 +365,8 @@ class MotionDetector:
                 "largest_motion_region": largest_region,
                 "analysis_fps": round(analysis_fps, 1),
                 "frame_sequence_number": frame_seq,
+                "has_rois": has_rois,
+                "rois": roi_results,
                 "status": "ACTIVE",
                 "error_message": None,
             }
@@ -381,6 +419,7 @@ class CameraAnalyticsWorker:
         anomaly_manager: Optional[MotionAnomalyManager] = None,
         event_manager: Optional[AnomalyEventManager] = None,
         correlation_engine: Optional[CrossCameraCorrelationEngine] = None,
+        spatial_filter: Optional[SpatialMotionFilter] = None,
     ):
         self.camera_id = camera_id
         self.camera_manager = camera_manager
@@ -391,6 +430,7 @@ class CameraAnalyticsWorker:
         self.anomaly_manager = anomaly_manager
         self.event_manager = event_manager
         self.correlation_engine = correlation_engine
+        self.spatial_filter = spatial_filter
 
         self._thread: Optional[threading.Thread] = None
         self._stop_event = threading.Event()
@@ -520,13 +560,14 @@ class CameraAnalyticsWorker:
 
             self.last_frame_seq_processed = frame_seq
 
-            # Process frame through MotionDetector
+            # Process frame through MotionDetector (with spatial ROI filtering)
             t_proc_start = time.time()
             stats = self.detector.process_frame(
                 frame=frame,
                 frame_seq=frame_seq,
                 camera_id=self.camera_id,
                 analysis_fps=self.actual_analysis_fps,
+                spatial_filter=self.spatial_filter,
             )
             proc_duration = time.time() - t_proc_start
             self.avg_latency_ms = (self.avg_latency_ms * 0.9) + (proc_duration * 1000.0 * 0.1)
@@ -644,6 +685,9 @@ class MotionAnalyticsManager:
             "default_seed": 42,
             "auto_evaluate_on_startup": False,
         }
+        # Stage 12.3.7: ROI intelligence & spatial motion filtering
+        self.roi_manager = roi_manager
+        self.spatial_filter = spatial_motion_filter
         self.is_running: bool = False
         self._lock = threading.Lock()
 
@@ -683,6 +727,7 @@ class MotionAnalyticsManager:
                         anomaly_manager=self.anomaly_manager,
                         event_manager=self.event_manager,
                         correlation_engine=self.correlation_engine,
+                        spatial_filter=self.spatial_filter,
                     )
                 self.workers[cid].start()
                 started_count += 1
@@ -1522,3 +1567,108 @@ class MotionAnalyticsManager:
             if k in self.robustness_config:
                 self.robustness_config[k] = v
         return dict(self.robustness_config)
+
+    # -------------------------------------------------------------------------
+    # Stage 12.3.7: ROI Intelligence & Spatial Motion Filtering
+    # -------------------------------------------------------------------------
+
+    def list_camera_rois(self, camera_id: str, enabled_only: bool = False) -> List[Dict[str, Any]]:
+        """List all configured ROIs for a camera."""
+        rois = self.roi_manager.list_rois(camera_id, enabled_only=enabled_only)
+        return [r.to_dict() for r in rois]
+
+    def create_camera_roi(
+        self,
+        camera_id: str,
+        name: str,
+        polygon: List[List[float]],
+        region_type: str = "MONITORED",
+        sensitivity: float = 1.0,
+        enabled: bool = True,
+    ) -> Dict[str, Any]:
+        """Create a new spatial ROI on a camera feed."""
+        roi = self.roi_manager.create_roi(
+            camera_id=camera_id,
+            name=name,
+            polygon=polygon,
+            region_type=region_type,
+            sensitivity=sensitivity,
+            enabled=enabled,
+        )
+        return roi.to_dict()
+
+    def get_camera_roi(self, camera_id: str, roi_id: str) -> Optional[Dict[str, Any]]:
+        """Get an existing ROI by ID."""
+        roi = self.roi_manager.get_roi(camera_id, roi_id)
+        return roi.to_dict() if roi else None
+
+    def update_camera_roi(self, camera_id: str, roi_id: str, updates: Dict[str, Any]) -> Dict[str, Any]:
+        """Update an existing ROI."""
+        roi = self.roi_manager.update_roi(camera_id, roi_id, updates)
+        return roi.to_dict()
+
+    def delete_camera_roi(self, camera_id: str, roi_id: str) -> bool:
+        """Delete an ROI and clear cached filter masks."""
+        ok = self.roi_manager.delete_roi(camera_id, roi_id)
+        if ok:
+            self.spatial_filter.invalidate_cache(camera_id)
+        return ok
+
+    def set_camera_roi_enabled(self, camera_id: str, roi_id: str, enabled: bool) -> Dict[str, Any]:
+        """Enable or disable an ROI."""
+        roi = self.roi_manager.set_roi_enabled(camera_id, roi_id, enabled)
+        return roi.to_dict()
+
+    def get_camera_roi_analytics(self, camera_id: str) -> List[Dict[str, Any]]:
+        """Get per-ROI real-time activity and motion metrics."""
+        return self.spatial_filter.get_roi_analytics(camera_id)
+
+    def generate_roi_preview(
+        self,
+        camera_id: str,
+        test_polygon: Optional[List[List[float]]] = None,
+        region_type: str = "MONITORED",
+        name: str = "Preview Region",
+        quality: int = 80,
+    ) -> Optional[bytes]:
+        """Generate a preview snapshot with polygon overlay for interactive drawing."""
+        worker = self.camera_manager.get_worker(camera_id)
+        frame = None
+        if worker:
+            frame_res = worker.get_latest_frame(copy=True)
+            if isinstance(frame_res, tuple) and len(frame_res) >= 2:
+                frame = frame_res[1]
+            elif isinstance(frame_res, np.ndarray):
+                frame = frame_res
+
+        if frame is None:
+            # Fallback frame
+            frame = np.zeros((360, 640, 3), dtype=np.uint8)
+            cv2.putText(
+                frame,
+                f"Camera {camera_id} Offline / Standby",
+                (80, 180),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.7,
+                (120, 120, 120),
+                2,
+                cv2.LINE_AA,
+            )
+
+        if test_polygon:
+            annotated = self.spatial_filter.generate_preview_overlay(
+                frame=frame.copy(),
+                test_polygon=test_polygon,
+                region_type=region_type,
+                name=name,
+            )
+        else:
+            # Show existing configured ROIs
+            annotated = self.spatial_filter.annotate_rois_on_frame(
+                frame=frame.copy(),
+                camera_id=camera_id,
+            )
+
+        ok, buf = cv2.imencode(".jpg", annotated, [int(cv2.IMWRITE_JPEG_QUALITY), quality])
+        return buf.tobytes() if ok else None
+

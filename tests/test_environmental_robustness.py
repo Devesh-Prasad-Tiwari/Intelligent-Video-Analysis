@@ -70,3 +70,4 @@ def test_division_by_zero_safety(robustness_engine):
     assert isinstance(res["false_motion_rate"], float)
     assert isinstance(res["false_anomaly_rate"], float)
     assert isinstance(res["average_latency_ms"], float)
+
