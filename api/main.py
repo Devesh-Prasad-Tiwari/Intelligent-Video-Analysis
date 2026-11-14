@@ -38,7 +38,7 @@ import cv2
 import joblib
 import numpy as np
 import pandas as pd
-from fastapi import FastAPI, HTTPException, Query, File, UploadFile, WebSocket, WebSocketDisconnect, APIRouter
+from fastapi import FastAPI, HTTPException, Query, File, UploadFile, WebSocket, WebSocketDisconnect, APIRouter, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -59,6 +59,7 @@ from api.camera_manager import (
     validate_demo_video_path,
     get_available_surveillance_sources,
 )
+from api.motion_detector import MotionAnalyticsManager, MotionDetector
 
 log = logging.getLogger(__name__)
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
@@ -77,6 +78,8 @@ app = FastAPI(
     description="SIH26187 Stage 6 & 11 – FastAPI Backend & Web App for Unsupervised CCTV Grouping",
     version="1.0.0",
 )
+
+motion_analytics_manager = MotionAnalyticsManager(camera_stream_manager)
 
 app.add_middleware(
     CORSMiddleware,
@@ -317,7 +320,8 @@ startup_event()
 
 @app.on_event("shutdown")
 def shutdown_event() -> None:
-    """Graceful shutdown: release all active camera streams."""
+    """Graceful shutdown: release all active camera streams and analytics workers."""
+    motion_analytics_manager.stop_analytics()
     camera_stream_manager.shutdown()
 
 
@@ -1405,6 +1409,40 @@ def stream_camera_mjpeg(camera_id: str):
     )
 
 
+@api_router.get("/live/cameras/{camera_id}/frame")
+def get_camera_frame(camera_id: str):
+    """
+    Retrieve single latest JPEG frame snapshot from camera worker.
+    Closes HTTP connection immediately to prevent browser connection exhaustion in dense grids.
+    """
+    try:
+        valid_cid = validate_camera_id(camera_id)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    worker = camera_stream_manager.get_stream_worker(valid_cid)
+    if not worker or worker.status not in ("connected", "connecting"):
+        camera_stream_manager.connect_camera(valid_cid)
+        worker = camera_stream_manager.get_stream_worker(valid_cid)
+
+    if not worker:
+        raise HTTPException(status_code=404, detail=f"Camera '{valid_cid}' stream worker unavailable.")
+
+    jpeg = worker.get_latest_jpeg()
+    if jpeg is None:
+        raise HTTPException(status_code=503, detail="No frame available yet.")
+
+    return Response(
+        content=jpeg,
+        media_type="image/jpeg",
+        headers={
+            "Cache-Control": "no-cache, no-store, must-revalidate",
+            "Pragma": "no-cache",
+            "Expires": "0",
+        },
+    )
+
+
 @api_router.post("/live/cameras/{camera_id}/pause")
 def pause_camera_stream(camera_id: str):
     """Pause playback on a simulated CCTV camera stream."""
@@ -1588,6 +1626,74 @@ def change_camera_video_source(camera_id: str, req: CameraChangeSourceRequest):
 
     try:
         return camera_stream_manager.change_camera_source(valid_cid, valid_path)
+    except KeyError:
+        raise HTTPException(status_code=404, detail=f"Camera '{valid_cid}' not found in registry.")
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Stage 12.3.1 – Real-Time Per-Camera Motion Analytics Endpoints
+# ─────────────────────────────────────────────────────────────────────────────
+
+class AnalyticsStartRequest(BaseModel):
+    camera_ids: Optional[list[str]] = None
+
+
+@api_router.get("/live/analytics/status")
+def get_motion_analytics_status():
+    """Query global real-time motion analytics status and camera counts."""
+    return motion_analytics_manager.get_status()
+
+
+@api_router.get("/live/cameras/{camera_id}/analytics")
+def get_camera_motion_analytics(camera_id: str):
+    """Query real-time motion detection metrics for an individual camera."""
+    try:
+        valid_cid = validate_camera_id(camera_id)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    try:
+        return motion_analytics_manager.get_camera_analytics(valid_cid)
+    except KeyError:
+        raise HTTPException(status_code=404, detail=f"Camera '{valid_cid}' not found in registry.")
+
+
+@api_router.post("/live/analytics/start")
+def start_motion_analytics(req: Optional[AnalyticsStartRequest] = None):
+    """Start real-time motion analytics across connected surveillance cameras."""
+    cids = req.camera_ids if req else None
+    return motion_analytics_manager.start_analytics(camera_ids=cids)
+
+
+@api_router.post("/live/analytics/stop")
+def stop_motion_analytics():
+    """Stop real-time motion analytics across all cameras."""
+    return motion_analytics_manager.stop_analytics()
+
+
+@api_router.get("/live/cameras/{camera_id}/analytics/preview")
+def get_camera_analytics_preview(camera_id: str, type: str = Query("annotated", pattern="^(annotated|mask)$")):
+    """
+    Retrieve latest motion visualization preview JPEG (annotated bounding boxes or binary mask).
+    Thread-safe, decoupled from camera capture loop.
+    """
+    try:
+        valid_cid = validate_camera_id(camera_id)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    try:
+        from fastapi.responses import Response
+        jpeg_bytes = motion_analytics_manager.get_preview_jpeg(valid_cid, preview_type=type)
+        return Response(
+            content=jpeg_bytes,
+            media_type="image/jpeg",
+            headers={
+                "Cache-Control": "no-cache, no-store, must-revalidate",
+                "Pragma": "no-cache",
+                "Expires": "0",
+            },
+        )
     except KeyError:
         raise HTTPException(status_code=404, detail=f"Camera '{valid_cid}' not found in registry.")
 

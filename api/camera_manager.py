@@ -526,6 +526,27 @@ class CameraStreamWorker:
             "seconds_since_last_frame": round(time_since_frame, 2) if time_since_frame is not None else None,
         }
 
+    def get_latest_frame(self, copy: bool = True) -> Tuple[int, Optional[np.ndarray], float]:
+        """
+        Thread-safe access to the newest ingested video frame from the existing worker cache.
+        Returns (frame_id, frame, epoch_timestamp).
+        Does NOT open a new VideoCapture or independently decode video frames.
+        """
+        with self._lock:
+            if self.latest_frame is None:
+                return 0, None, 0.0
+            frame = self.latest_frame.copy() if copy else self.latest_frame
+            return self._frame_id, frame, self._last_frame_epoch
+
+    def get_latest_jpeg(self) -> Optional[bytes]:
+        """
+        Thread-safe access to the newest encoded JPEG buffer.
+        Decoupled from frame capture, non-blocking for camera ingestion.
+        Returns raw bytes of latest frame or None if not ready.
+        """
+        with self._lock:
+            return self._latest_jpeg
+
     def set_playback_speed(self, speed: float) -> float:
         """Set playback speed multiplier (e.g. 0.5x, 1.0x, 1.5x, 2.0x)."""
         valid_speed = max(0.25, min(float(speed), 4.0))
@@ -1273,6 +1294,38 @@ class CameraStreamManager:
         """Retrieve active CameraStreamWorker instance."""
         with self._lock:
             return self.workers.get(camera_id)
+
+    def get_worker(self, camera_id: str) -> Optional[CameraStreamWorker]:
+        """Alias for get_stream_worker."""
+        return self.get_stream_worker(camera_id)
+
+    def list_cameras(self) -> List[Dict[str, Any]]:
+        """List all cameras registered in the database repository."""
+        return self.repository.list_cameras()
+
+    def get_camera(self, camera_id: str) -> Optional[Dict[str, Any]]:
+        """Fetch camera record from database repository."""
+        return self.repository.get_camera(camera_id)
+
+    def get_camera_latest_frame(self, camera_id: str, copy: bool = True) -> Tuple[int, Optional[np.ndarray], float]:
+        """
+        Thread-safe access to the newest ingested video frame for an active camera.
+        Returns (frame_id, frame, epoch_timestamp).
+        """
+        worker = self.get_stream_worker(camera_id)
+        if not worker:
+            return 0, None, 0.0
+        return worker.get_latest_frame(copy=copy)
+
+    def get_camera_latest_jpeg(self, camera_id: str) -> Optional[bytes]:
+        """
+        Thread-safe access to the newest encoded JPEG buffer for an active camera.
+        Returns raw bytes of latest frame or None if not ready.
+        """
+        worker = self.get_stream_worker(camera_id)
+        if not worker:
+            return None
+        return worker.get_latest_jpeg()
 
     def delete_camera(self, camera_id: str) -> bool:
         """Disconnect and permanently remove camera from registry."""

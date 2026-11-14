@@ -30,13 +30,21 @@ let liveState = {
   sampleVideos: [],
   availableSources: [],
   fullscreenCameraId: null,
+  analyticsRunning: false,
+  analyticsPollTimer: null,
+  analyticsPreviewCameraId: null,
+  analyticsPreviewType: 'annotated',
 };
 
 export async function renderLivePage(container) {
-  // Clear any existing poll timer
+  // Clear any existing poll timers
   if (liveState.pollTimer) {
     clearInterval(liveState.pollTimer);
     liveState.pollTimer = null;
+  }
+  if (liveState.analyticsPollTimer) {
+    clearInterval(liveState.analyticsPollTimer);
+    liveState.analyticsPollTimer = null;
   }
 
   container.innerHTML = `
@@ -156,6 +164,52 @@ export async function renderLivePage(container) {
         <button id="btn-open-demo-modal" class="btn-primary" style="padding: 0.35rem 0.85rem; font-size: 0.78rem;" title="Add another simulated CCTV camera">
           <span>➕</span> Add Demo Camera
         </button>
+      </div>
+    </section>
+
+    <!-- Real-Time Motion Analytics Control Strip -->
+    <section class="demo-control-panel" id="motion-analytics-panel" style="margin-top: 1rem; border-color: rgba(6, 182, 212, 0.25);">
+      <div class="demo-panel-header">
+        <div style="display: flex; align-items: center; gap: 0.75rem;">
+          <span style="font-size: 1.3rem;">⚡</span>
+          <div>
+            <div style="font-weight: 700; font-size: 0.92rem; color: var(--text-primary); display: flex; align-items: center; gap: 0.5rem;">
+              <span>Real-Time Motion Detection Analytics</span>
+              <span class="mono" id="analytics-global-badge" style="font-size: 0.68rem; padding: 0.12rem 0.45rem; border-radius: var(--radius-sm); background: rgba(100, 116, 139, 0.2); color: #94a3b8; border: 1px solid rgba(148, 163, 184, 0.3);">
+                INACTIVE
+              </span>
+            </div>
+            <span style="font-size: 0.72rem; color: var(--text-muted);">
+              Unsupervised OpenCV frame-differencing at ~5 FPS (reusing worker frame cache, zero duplicate decodes).
+            </span>
+          </div>
+        </div>
+
+        <!-- Telemetry Summary -->
+        <div class="demo-telemetry-strip">
+          <div class="demo-telemetry-item">
+            <span>Analyzed Feeds:</span>
+            <span class="demo-telemetry-num" id="analytics-stat-active">0</span>
+          </div>
+          <div class="demo-telemetry-item">
+            <span style="color: #f59e0b;">⚡ Motion Active:</span>
+            <span class="demo-telemetry-num" id="analytics-stat-motion" style="color: #f59e0b;">0</span>
+          </div>
+          <div class="demo-telemetry-item">
+            <span style="color: var(--color-cyan);">Rate:</span>
+            <span class="demo-telemetry-num" id="analytics-stat-fps" style="color: var(--color-cyan);">0.0 fps</span>
+          </div>
+        </div>
+
+        <!-- Action Buttons Strip -->
+        <div class="demo-actions-strip">
+          <button id="btn-start-analytics" class="btn-primary" style="padding: 0.35rem 0.85rem; font-size: 0.78rem;" title="Start real-time motion detection on all connected cameras">
+            <span>▶️</span> Start Analytics
+          </button>
+          <button id="btn-stop-analytics" class="filter-btn" style="color: var(--color-danger); border-color: rgba(239, 68, 68, 0.4); padding: 0.35rem 0.85rem; font-size: 0.78rem;" title="Safely stop all analytics workers">
+            <span>⏹️</span> Stop Analytics
+          </button>
+        </div>
       </div>
     </section>
 
@@ -360,6 +414,43 @@ export async function renderLivePage(container) {
         <img id="fs-camera-img" src="" alt="Fullscreen camera stream">
       </div>
     </div>
+
+    <!-- Motion Visualization / Mask Preview Modal -->
+    <div id="analytics-preview-modal" class="modal-backdrop" style="display: none;">
+      <div class="modal-card" style="max-width: 640px;">
+        <div class="modal-header">
+          <div style="display: flex; align-items: center; gap: 0.5rem;">
+            <span style="font-size: 1.2rem;">🎯</span>
+            <h3 id="analytics-preview-title" style="font-size: 1.05rem;">Motion Detection Preview</h3>
+            <span class="mono camera-id-pill" id="analytics-preview-cid">CAM_01</span>
+          </div>
+          <button class="toast-close" id="btn-close-analytics-modal" aria-label="Close modal">&times;</button>
+        </div>
+        <div style="display: flex; flex-direction: column; gap: 0.85rem; padding: 1rem 0;">
+          <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.5rem;">
+            <div class="layout-btn-group" id="preview-type-switchers">
+              <button class="layout-btn active" id="btn-preview-annotated" data-type="annotated" title="Original video with motion bounding boxes">
+                <span>🖼️</span> Annotated Feed
+              </button>
+              <button class="layout-btn" id="btn-preview-mask" data-type="mask" title="Binary motion difference mask">
+                <span>🏁</span> Motion Mask
+              </button>
+            </div>
+            <div class="mono" id="analytics-preview-telemetry" style="font-size: 0.74rem; color: var(--color-cyan); background: var(--bg-surface); padding: 0.2rem 0.5rem; border-radius: var(--radius-sm); border: 1px solid var(--border-subtle);">
+              Motion: 0.0% | 0 regions @ 0.0 fps
+            </div>
+          </div>
+
+          <div style="width: 100%; aspect-ratio: 16 / 9; background: #05070a; border-radius: var(--radius-sm); overflow: hidden; display: flex; align-items: center; justify-content: center; border: 1px solid var(--border-subtle);">
+            <img id="analytics-preview-img" src="" alt="Motion Preview" style="width: 100%; height: 100%; object-fit: contain;" />
+          </div>
+
+          <div style="font-size: 0.72rem; color: var(--text-muted); line-height: 1.4;">
+            Unsupervised frame differencing (5×5 blur, diff threshold 25, 150 px min contour area). Indicates spatial pixel change between frames, not security threat assessment.
+          </div>
+        </div>
+      </div>
+    </div>
   `;
 
   // Attach event handlers
@@ -368,9 +459,11 @@ export async function renderLivePage(container) {
   // Initial data load
   await loadCamerasData();
   await loadAvailableSources();
+  await loadAnalyticsData();
 
-  // Polling every 3 seconds while active
+  // Polling intervals while active (non-blocking)
   liveState.pollTimer = setInterval(loadCamerasData, 3000);
+  liveState.analyticsPollTimer = setInterval(loadAnalyticsData, 1500);
 }
 
 function setupLivePageEvents(container) {
@@ -457,6 +550,45 @@ function setupLivePageEvents(container) {
   if (quickDemoBtn) quickDemoBtn.addEventListener('click', handleQuickDemoSetup);
   if (closeFsBtn) closeFsBtn.addEventListener('click', closeFullscreenModal);
 
+  // Motion Analytics controls
+  const startAnalyticsBtn = container.querySelector('#btn-start-analytics');
+  const stopAnalyticsBtn = container.querySelector('#btn-stop-analytics');
+  const closeAnalyticsModalBtn = container.querySelector('#btn-close-analytics-modal');
+  const analyticsModalBackdrop = container.querySelector('#analytics-preview-modal');
+  const previewAnnotatedBtn = container.querySelector('#btn-preview-annotated');
+  const previewMaskBtn = container.querySelector('#btn-preview-mask');
+
+  if (startAnalyticsBtn) startAnalyticsBtn.addEventListener('click', handleStartAnalytics);
+  if (stopAnalyticsBtn) stopAnalyticsBtn.addEventListener('click', handleStopAnalytics);
+  if (closeAnalyticsModalBtn) closeAnalyticsModalBtn.addEventListener('click', closeAnalyticsPreviewModal);
+  if (analyticsModalBackdrop) {
+    analyticsModalBackdrop.addEventListener('click', (e) => {
+      if (e.target === analyticsModalBackdrop) closeAnalyticsPreviewModal();
+    });
+  }
+  if (previewAnnotatedBtn) {
+    previewAnnotatedBtn.addEventListener('click', () => {
+      previewAnnotatedBtn.classList.add('active');
+      if (previewMaskBtn) previewMaskBtn.classList.remove('active');
+      liveState.analyticsPreviewType = 'annotated';
+      if (liveState.analyticsPreviewCameraId) {
+        const pImg = document.getElementById('analytics-preview-img');
+        if (pImg) pImg.src = `/api/live/cameras/${liveState.analyticsPreviewCameraId}/analytics/preview?type=annotated&t=${Date.now()}`;
+      }
+    });
+  }
+  if (previewMaskBtn) {
+    previewMaskBtn.addEventListener('click', () => {
+      previewMaskBtn.classList.add('active');
+      if (previewAnnotatedBtn) previewAnnotatedBtn.classList.remove('active');
+      liveState.analyticsPreviewType = 'mask';
+      if (liveState.analyticsPreviewCameraId) {
+        const pImg = document.getElementById('analytics-preview-img');
+        if (pImg) pImg.src = `/api/live/cameras/${liveState.analyticsPreviewCameraId}/analytics/preview?type=mask&t=${Date.now()}`;
+      }
+    });
+  }
+
   window.addEventListener('keydown', handleGlobalKeyDown);
 
   if (refreshBtn) {
@@ -477,6 +609,7 @@ function handleGlobalKeyDown(e) {
     closeCameraModal();
     closeDemoModal();
     closeChangeSourceModal();
+    closeAnalyticsPreviewModal();
   }
 }
 
@@ -562,6 +695,10 @@ export function cleanupLivePage() {
   if (liveState.pollTimer) {
     clearInterval(liveState.pollTimer);
     liveState.pollTimer = null;
+  }
+  if (liveState.analyticsPollTimer) {
+    clearInterval(liveState.analyticsPollTimer);
+    liveState.analyticsPollTimer = null;
   }
 }
 
@@ -785,9 +922,15 @@ function renderCameraCardHtml(cam) {
           </button>
         </div>
         <div class="camera-card-header-row2">
-          <div class="${liveBadgeClass}">
-            ${!isPaused && isOnline ? '<span class="live-dot"></span>' : ''}
-            <span>${liveBadgeText}</span>
+          <div style="display: flex; align-items: center; gap: 0.35rem; flex-wrap: wrap;">
+            <div class="${liveBadgeClass}">
+              ${!isPaused && isOnline ? '<span class="live-dot"></span>' : ''}
+              <span>${liveBadgeText}</span>
+            </div>
+            <div class="motion-status-badge" id="motion-badge-${cam.camera_id}" style="font-size: 0.68rem; font-family: var(--font-mono); font-weight: 700; padding: 0.12rem 0.45rem; border-radius: var(--radius-sm); background: rgba(100, 116, 139, 0.2); color: #94a3b8; border: 1px solid rgba(148, 163, 184, 0.3); display: inline-flex; align-items: center; gap: 0.3rem;">
+              <span class="motion-dot" style="width: 6px; height: 6px; border-radius: 50%; background: currentColor;"></span>
+              <span class="motion-text">INACTIVE</span>
+            </div>
           </div>
           <div class="camera-telemetry-tag mono">
             <span class="card-res-val">${resText}</span> @ <span class="card-fps-val">${fpsText}</span>
@@ -835,6 +978,19 @@ function renderCameraCardHtml(cam) {
                  RTSP: ${escapeHtml(cam.rtsp_url)}
                </div>`
         }
+
+        <!-- Motion Analytics Telemetry Row -->
+        <div class="camera-footer-row-motion" id="motion-row-${cam.camera_id}" style="display: flex; align-items: center; justify-content: space-between; gap: 0.4rem; font-size: 0.7rem; background: var(--bg-base); padding: 0.25rem 0.5rem; border-radius: var(--radius-sm); border: 1px solid var(--border-subtle);">
+          <div style="display: flex; align-items: center; gap: 0.35rem; color: var(--text-secondary);" class="mono">
+            <span>⚡</span>
+            <span id="motion-pct-${cam.camera_id}" style="font-weight: 600;">Motion: 0.0%</span>
+            <span style="color: var(--text-muted);" id="motion-cnt-${cam.camera_id}">(0 reg)</span>
+            <span style="color: var(--color-cyan);" id="motion-fps-${cam.camera_id}">@ 0.0 fps</span>
+          </div>
+          <button class="filter-btn btn-analytics-preview" data-camera-id="${cam.camera_id}" style="padding: 0.12rem 0.45rem; font-size: 0.68rem; color: var(--color-cyan); border-color: rgba(6, 182, 212, 0.4);" title="View real-time motion bounding boxes and mask">
+            🎯 Preview
+          </button>
+        </div>
 
         <!-- Bottom Controls Strip -->
         <div class="camera-footer-row-controls">
@@ -887,6 +1043,9 @@ function renderStageContent(cam) {
   const isError = cam.status === 'error' || cam.playback_state === 'ERROR';
 
   if (isOnline) {
+    if (liveState.gridLayout === 'grid-9' || liveState.cameras.length > 4) {
+      return `<img src="/api/live/cameras/${cam.camera_id}/frame?t=${Date.now()}" class="camera-feed snapshot-feed" data-camera-id="${cam.camera_id}" alt="${escapeHtml(cam.camera_name)}" />`;
+    }
     return `<img src="/api/live/cameras/${cam.camera_id}/stream" class="camera-feed" alt="${escapeHtml(cam.camera_name)}" />`;
   }
 
@@ -958,6 +1117,24 @@ function attachStageHandlers(card, cam) {
   }
   if (changeSourceBtn) {
     changeSourceBtn.addEventListener('click', () => openChangeSourceModal(cid));
+  }
+  const previewBtn = card.querySelector(`.btn-analytics-preview[data-camera-id="${cid}"]`);
+  if (previewBtn) {
+    previewBtn.addEventListener('click', () => openAnalyticsPreviewModal(cid));
+  }
+
+  // Snapshot loop for dense multi-camera grid (avoids HTTP/1.1 socket exhaustion)
+  const img = card.querySelector('.snapshot-feed');
+  if (img) {
+    const nextSnapshot = () => {
+      if (!img.isConnected) return;
+      setTimeout(() => {
+        if (!img.isConnected) return;
+        img.src = `/api/live/cameras/${cid}/frame?t=${Date.now()}`;
+      }, 100);
+    };
+    img.onload = nextSnapshot;
+    img.onerror = () => setTimeout(nextSnapshot, 500);
   }
 
   // Speed selector handlers
@@ -1518,4 +1695,205 @@ function escapeHtml(str) {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#039;');
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Real-Time Motion Analytics Handlers
+// ─────────────────────────────────────────────────────────────────────────────
+
+async function handleStartAnalytics() {
+  const btn = document.getElementById('btn-start-analytics');
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = '⏳ Starting...';
+  }
+  try {
+    const res = await fetch('/api/live/analytics/start', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({}),
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    liveState.analyticsRunning = true;
+    showToast(`Motion analytics started on ${data.active_cameras} cameras!`, 'success');
+
+    if (!liveState.analyticsPollTimer) {
+      liveState.analyticsPollTimer = setInterval(loadAnalyticsData, 1500);
+    }
+    await loadAnalyticsData();
+  } catch (err) {
+    showToast(`Failed to start analytics: ${err.message}`, 'error');
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.innerHTML = '<span>▶️</span> Start Analytics';
+    }
+  }
+}
+
+async function handleStopAnalytics() {
+  const btn = document.getElementById('btn-stop-analytics');
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = '⏳ Stopping...';
+  }
+  try {
+    const res = await fetch('/api/live/analytics/stop', { method: 'POST' });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    liveState.analyticsRunning = false;
+    showToast('Motion analytics stopped.', 'info');
+    await loadAnalyticsData();
+  } catch (err) {
+    showToast(`Failed to stop analytics: ${err.message}`, 'error');
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.innerHTML = '<span>⏹️</span> Stop Analytics';
+    }
+  }
+}
+
+async function loadAnalyticsData() {
+  try {
+    const res = await fetch('/api/live/analytics/status');
+    if (!res.ok) return;
+    const status = await res.json();
+
+    liveState.analyticsRunning = Boolean(status.is_running);
+
+    const elBadge = document.getElementById('analytics-global-badge');
+    const elActive = document.getElementById('analytics-stat-active');
+    const elMotion = document.getElementById('analytics-stat-motion');
+    const elFps = document.getElementById('analytics-stat-fps');
+
+    if (elActive) elActive.textContent = status.active_cameras;
+    if (elMotion) elMotion.textContent = status.motion_detected_count;
+    if (elFps) elFps.textContent = `${status.average_analysis_fps} fps`;
+
+    if (elBadge) {
+      if (status.is_running) {
+        elBadge.textContent = 'ACTIVE';
+        elBadge.style.background = 'rgba(6, 182, 212, 0.2)';
+        elBadge.style.color = 'var(--color-cyan)';
+        elBadge.style.borderColor = 'rgba(6, 182, 212, 0.4)';
+      } else {
+        elBadge.textContent = 'INACTIVE';
+        elBadge.style.background = 'rgba(100, 116, 139, 0.2)';
+        elBadge.style.color = '#94a3b8';
+        elBadge.style.borderColor = 'rgba(148, 163, 184, 0.3)';
+      }
+    }
+
+    // Update per-camera cards
+    if (status.is_running && liveState.cameras.length > 0) {
+      for (const cam of liveState.cameras) {
+        const cid = cam.camera_id;
+        try {
+          const cRes = await fetch(`/api/live/cameras/${cid}/analytics`);
+          if (!cRes.ok) continue;
+          const cData = await cRes.json();
+          updateCameraCardMotionUI(cid, cData);
+        } catch (_) {}
+      }
+    } else {
+      for (const cam of liveState.cameras) {
+        resetCameraCardMotionUI(cam.camera_id);
+      }
+    }
+
+    // Refresh preview modal if currently open
+    if (liveState.analyticsPreviewCameraId) {
+      const pImg = document.getElementById('analytics-preview-img');
+      const pTelem = document.getElementById('analytics-preview-telemetry');
+      if (pImg) {
+        pImg.src = `/api/live/cameras/${liveState.analyticsPreviewCameraId}/analytics/preview?type=${liveState.analyticsPreviewType}&t=${Date.now()}`;
+      }
+      try {
+        const pRes = await fetch(`/api/live/cameras/${liveState.analyticsPreviewCameraId}/analytics`);
+        if (pRes.ok) {
+          const pStats = await pRes.json();
+          if (pTelem) {
+            pTelem.textContent = `Motion: ${pStats.motion_percentage}% | ${pStats.motion_contour_count} regions @ ${pStats.analysis_fps} fps`;
+          }
+        }
+      } catch (_) {}
+    }
+  } catch (err) {
+    console.debug('Analytics poll note:', err);
+  }
+}
+
+function updateCameraCardMotionUI(cid, stats) {
+  const badge = document.getElementById(`motion-badge-${cid}`);
+  const pctEl = document.getElementById(`motion-pct-${cid}`);
+  const cntEl = document.getElementById(`motion-cnt-${cid}`);
+  const fpsEl = document.getElementById(`motion-fps-${cid}`);
+
+  if (pctEl) pctEl.textContent = `Motion: ${stats.motion_percentage}%`;
+  if (cntEl) cntEl.textContent = `(${stats.motion_contour_count} reg)`;
+  if (fpsEl) fpsEl.textContent = `@ ${stats.analysis_fps} fps`;
+
+  if (badge) {
+    const textEl = badge.querySelector('.motion-text');
+    if (stats.status === 'ERROR') {
+      badge.style.background = 'rgba(239, 68, 68, 0.15)';
+      badge.style.color = '#ef4444';
+      badge.style.borderColor = 'rgba(239, 68, 68, 0.35)';
+      if (textEl) textEl.textContent = 'ERROR';
+    } else if (stats.motion_detected) {
+      badge.style.background = 'rgba(245, 158, 11, 0.15)';
+      badge.style.color = '#f59e0b';
+      badge.style.borderColor = 'rgba(245, 158, 11, 0.35)';
+      if (textEl) textEl.textContent = 'MOTION';
+    } else {
+      badge.style.background = 'rgba(16, 185, 129, 0.15)';
+      badge.style.color = '#10b981';
+      badge.style.borderColor = 'rgba(16, 185, 129, 0.35)';
+      if (textEl) textEl.textContent = 'CLEAN';
+    }
+  }
+}
+
+function resetCameraCardMotionUI(cid) {
+  const badge = document.getElementById(`motion-badge-${cid}`);
+  const pctEl = document.getElementById(`motion-pct-${cid}`);
+  const cntEl = document.getElementById(`motion-cnt-${cid}`);
+  const fpsEl = document.getElementById(`motion-fps-${cid}`);
+
+  if (pctEl) pctEl.textContent = 'Motion: 0.0%';
+  if (cntEl) cntEl.textContent = '(0 reg)';
+  if (fpsEl) fpsEl.textContent = '@ 0.0 fps';
+
+  if (badge) {
+    badge.style.background = 'rgba(100, 116, 139, 0.2)';
+    badge.style.color = '#94a3b8';
+    badge.style.borderColor = 'rgba(148, 163, 184, 0.3)';
+    const textEl = badge.querySelector('.motion-text');
+    if (textEl) textEl.textContent = 'INACTIVE';
+  }
+}
+
+function openAnalyticsPreviewModal(cid) {
+  liveState.analyticsPreviewCameraId = cid;
+  const modal = document.getElementById('analytics-preview-modal');
+  const title = document.getElementById('analytics-preview-title');
+  const cidTag = document.getElementById('analytics-preview-cid');
+  const pImg = document.getElementById('analytics-preview-img');
+
+  const cam = liveState.cameras.find((c) => c.camera_id === cid);
+  if (title && cam) title.textContent = `Motion Preview: ${cam.camera_name}`;
+  if (cidTag) cidTag.textContent = cid;
+
+  if (pImg) {
+    pImg.src = `/api/live/cameras/${cid}/analytics/preview?type=${liveState.analyticsPreviewType}&t=${Date.now()}`;
+  }
+
+  if (modal) modal.style.display = 'flex';
+}
+
+function closeAnalyticsPreviewModal() {
+  liveState.analyticsPreviewCameraId = null;
+  const modal = document.getElementById('analytics-preview-modal');
+  if (modal) modal.style.display = 'none';
 }
