@@ -393,6 +393,7 @@ class CameraStreamWorker:
         self.latest_frame: Optional[np.ndarray] = None
         self._latest_jpeg: Optional[bytes] = None
         self._frame_id: int = 0
+        self._last_frame_epoch: float = 0.0
 
         # Rolling FPS calculation
         self._fps_meas_start: float = time.time()
@@ -439,16 +440,91 @@ class CameraStreamWorker:
         """Pause playback for simulated/demo camera without advancing video position."""
         with self._frame_cond:
             self.is_paused = True
+            self._last_frame_epoch = time.time()
             log.info("Camera '%s' paused at frame %d.", self.camera_id, self.current_frame_pos)
 
     def resume(self) -> None:
         """Resume playback from exactly the paused position."""
         with self._frame_cond:
             self.is_paused = False
+            self._last_frame_epoch = time.time()
             self._fps_meas_start = time.time()
             self._frames_since_meas = 0
             self._frame_cond.notify_all()
             log.info("Camera '%s' resumed from frame %d.", self.camera_id, self.current_frame_pos)
+
+    def get_health(self) -> Dict[str, Any]:
+        """
+        Lightweight health assessment for camera worker.
+        Detects stalled frame ingestion, terminated threads, and source availability.
+        Exposes standardized statuses:
+        CONNECTED, CONNECTING, PLAYING, PAUSED, STANDBY, ERROR, DISCONNECTED
+        """
+        now = time.time()
+        thread_alive = bool(self._thread and self._thread.is_alive())
+
+        # Check source video availability
+        source_available = True
+        if self.is_demo and not self.raw_url.startswith(("rtsp://", "http://")):
+            source_available = pathlib.Path(self.raw_url).is_file()
+
+        # Ingestion state: active, paused, stalled, connecting, idle
+        time_since_frame = (now - self._last_frame_epoch) if self._last_frame_epoch > 0 else None
+
+        if self.status == "connected":
+            if self.is_paused:
+                ingestion_state = "paused"
+            elif self._last_frame_epoch == 0.0:
+                ingestion_state = "waiting_first_frame"
+            elif time_since_frame is not None and time_since_frame > 3.5:
+                ingestion_state = "stalled"
+            else:
+                ingestion_state = "active"
+        elif self.status == "connecting":
+            ingestion_state = "connecting"
+        else:
+            ingestion_state = "idle"
+
+        # Determine standardized playback_state
+        err = self.error_message
+        if not source_available:
+            playback_state = "ERROR"
+            err = f"Video source file not found: {pathlib.Path(self.raw_url).name}"
+        elif self.status == "error":
+            playback_state = "ERROR"
+            err = err or "Stream connection error"
+        elif self._thread and not thread_alive and self.status != "disconnected":
+            playback_state = "ERROR"
+            err = "Camera worker thread terminated unexpectedly"
+        elif self.status == "connecting":
+            playback_state = "CONNECTING"
+        elif self.status == "connected":
+            if self.is_paused:
+                playback_state = "PAUSED"
+            elif ingestion_state == "stalled":
+                playback_state = "ERROR"
+                err = f"Frame ingestion stalled (no frames received for {time_since_frame:.1f}s)"
+            else:
+                playback_state = "PLAYING"
+        elif self.status == "disconnected":
+            playback_state = "STANDBY"
+        else:
+            playback_state = "DISCONNECTED"
+
+        return {
+            "camera_id": self.camera_id,
+            "connection_state": self.status.upper(),
+            "worker_thread_state": "running" if thread_alive else ("terminated" if self._thread else "stopped"),
+            "video_source_available": source_available,
+            "frame_ingestion_state": ingestion_state,
+            "current_fps": self.fps if ingestion_state != "stalled" else 0.0,
+            "last_frame_timestamp": self.last_seen,
+            "current_frame_pos": self.current_frame_pos,
+            "total_frames": self.total_frames,
+            "playback_state": playback_state,
+            "error_message": err,
+            "seconds_since_last_frame": round(time_since_frame, 2) if time_since_frame is not None else None,
+        }
 
     def set_playback_speed(self, speed: float) -> float:
         """Set playback speed multiplier (e.g. 0.5x, 1.0x, 1.5x, 2.0x)."""
@@ -611,6 +687,7 @@ class CameraStreamWorker:
                     self._latest_jpeg = buf.tobytes()
                     self._frame_id += 1
                     self.total_frames_received += 1
+                    self._last_frame_epoch = time.time()
                     self._frame_cond.notify_all()
 
             self.repository.update_status(
@@ -634,6 +711,7 @@ class CameraStreamWorker:
 
                 # If paused, keep latest frame and sleep without advancing position
                 if self.is_paused:
+                    self._last_frame_epoch = time.time()
                     time.sleep(0.04)
                     continue
 
@@ -670,6 +748,7 @@ class CameraStreamWorker:
                         self._latest_jpeg = jpeg_bytes
                         self._frame_id += 1
                         self.total_frames_received += 1
+                        self._last_frame_epoch = time.time()
                         self.last_seen = datetime.datetime.now().isoformat()
                         self._frames_since_meas += 1
                         self._frame_cond.notify_all()
@@ -802,6 +881,33 @@ class CameraStreamManager:
         self.workers: Dict[str, CameraStreamWorker] = {}
         self._lock = threading.RLock()
 
+    def _build_standby_health(self, cam_dict: Dict[str, Any]) -> Dict[str, Any]:
+        cid = cam_dict["camera_id"]
+        source_url = cam_dict.get("rtsp_url", "")
+        is_demo = bool(cam_dict.get("is_demo", 0))
+        source_available = True
+        if is_demo and not source_url.startswith(("rtsp://", "http://")):
+            source_available = pathlib.Path(source_url).is_file()
+        status_raw = cam_dict.get("status", "disconnected")
+        pb_state = "ERROR" if not source_available else ("STANDBY" if status_raw == "disconnected" else status_raw.upper())
+        return {
+            "camera_id": cid,
+            "camera_name": cam_dict.get("camera_name", cid),
+            "location_description": cam_dict.get("location_description"),
+            "connection_state": status_raw.upper(),
+            "worker_thread_state": "stopped",
+            "video_source_available": source_available,
+            "frame_ingestion_state": "idle",
+            "current_fps": 0.0,
+            "last_frame_timestamp": cam_dict.get("last_seen"),
+            "current_frame_pos": 0,
+            "total_frames": 0,
+            "playback_state": pb_state,
+            "error_message": f"Video source file not found: {pathlib.Path(source_url).name}" if not source_available else None,
+            "seconds_since_last_frame": None,
+            "is_demo": is_demo,
+        }
+
     def get_registered_cameras(self) -> List[Dict[str, Any]]:
         """List all cameras with masked URLs, demo flags, and live status overlay."""
         db_cameras = self.repository.list_cameras()
@@ -821,8 +927,9 @@ class CameraStreamManager:
                 )
                 cam_copy["source_dataset"] = "UCF-Crime Surveillance Dataset"
 
+                raw_url = cam["rtsp_url"]
                 # Mask credentials
-                cam_copy["rtsp_url"] = mask_stream_url(cam["rtsp_url"])
+                cam_copy["rtsp_url"] = mask_stream_url(raw_url)
 
                 # Overlay live worker telemetry if active
                 worker = self.workers.get(cid)
@@ -844,6 +951,22 @@ class CameraStreamManager:
                         cam_copy["fps"] = worker.fps
                     if worker.connection_timestamp:
                         cam_copy["connection_timestamp"] = worker.connection_timestamp
+                    health = worker.get_health()
+                else:
+                    health = self._build_standby_health(dict(cam))
+
+                health["camera_name"] = cam.get("camera_name", cid)
+                health["location_description"] = cam.get("location_description")
+                health["is_demo"] = cam_copy["is_demo"]
+                cam_copy["health"] = health
+                cam_copy["playback_state"] = health["playback_state"]
+                cam_copy["connection_state"] = health["connection_state"]
+                cam_copy["worker_thread_state"] = health["worker_thread_state"]
+                cam_copy["video_source_available"] = health["video_source_available"]
+                cam_copy["frame_ingestion_state"] = health["frame_ingestion_state"]
+                if health.get("error_message"):
+                    cam_copy["error_message"] = health["error_message"]
+
                 results.append(cam_copy)
 
         return results
@@ -884,8 +1007,39 @@ class CameraStreamManager:
                 cam_copy["connection_timestamp"] = worker.connection_timestamp
                 cam_copy["reconnect_count"] = worker.reconnect_count
                 cam_copy["total_frames_received"] = worker.total_frames_received
+                health = worker.get_health()
+            else:
+                health = self._build_standby_health(dict(cam))
+
+            health["camera_name"] = cam.get("camera_name", camera_id)
+            health["location_description"] = cam.get("location_description")
+            health["is_demo"] = cam_copy["is_demo"]
+            cam_copy["health"] = health
+            cam_copy["playback_state"] = health["playback_state"]
+            cam_copy["connection_state"] = health["connection_state"]
+            cam_copy["worker_thread_state"] = health["worker_thread_state"]
+            cam_copy["video_source_available"] = health["video_source_available"]
+            cam_copy["frame_ingestion_state"] = health["frame_ingestion_state"]
+            if health.get("error_message"):
+                cam_copy["error_message"] = health["error_message"]
 
         return cam_copy
+
+    def get_camera_health(self, camera_id: str) -> Optional[Dict[str, Any]]:
+        """Retrieve lightweight health telemetry and diagnostics for a specific camera."""
+        with self._lock:
+            cam = self.repository.get_camera(camera_id)
+            if not cam:
+                return None
+            worker = self.workers.get(camera_id)
+            if worker:
+                health = worker.get_health()
+            else:
+                health = self._build_standby_health(dict(cam))
+            health["camera_name"] = cam.get("camera_name", camera_id)
+            health["location_description"] = cam.get("location_description")
+            health["is_demo"] = bool(cam.get("is_demo", 0))
+            return health
 
     def connect_camera(self, camera_id: str) -> Dict[str, Any]:
         """
@@ -919,8 +1073,14 @@ class CameraStreamManager:
             self.workers[camera_id] = new_worker
             new_worker.start()
 
+            # For simulated cameras, brief wait (up to 150ms) to allow capture handle to open
+            if is_demo:
+                with new_worker._frame_cond:
+                    if new_worker.status == "connecting":
+                        new_worker._frame_cond.wait(timeout=0.15)
+
             return {
-                "status": "connecting",
+                "status": new_worker.status,
                 "camera_id": camera_id,
                 "is_demo": is_demo,
                 "message": f"Connection initiated for camera '{camera_id}'.",

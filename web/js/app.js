@@ -8,7 +8,7 @@ import { renderReviewPage, handleReviewKeyboardShortcut } from './pages/review.j
 import { renderMetricsPage } from './pages/metrics.js';
 import { renderUmapPage } from './pages/umap.js';
 import { renderUploadPage } from './pages/upload.js';
-import { renderLivePage } from './pages/live.js';
+import { renderLivePage, cleanupLivePage } from './pages/live.js';
 
 // Application State
 const state = {
@@ -196,6 +196,10 @@ function handleRoute() {
   // Render view
   const appContainer = document.getElementById('app-container');
   if (!appContainer) return;
+
+  if (hash !== 'live') {
+    cleanupLivePage();
+  }
 
   if (hash === 'review') {
     renderReviewPage(appContainer);

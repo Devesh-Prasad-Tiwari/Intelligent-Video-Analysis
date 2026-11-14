@@ -1216,15 +1216,25 @@ async def websocket_live_endpoint(websocket: WebSocket):
 
 @api_router.get("/live/cameras")
 def list_registered_cameras():
-    """List all registered surveillance cameras with live status and masked RTSP URLs."""
+    """List all registered surveillance cameras with live status, health metrics, and masked URLs."""
     cams = camera_stream_manager.get_registered_cameras()
     total = len(cams)
-    online = sum(1 for c in cams if c.get("status") == "connected")
+    online = sum(1 for c in cams if c.get("status") == "connected" or c.get("playback_state") in ("PLAYING", "PAUSED"))
     offline = total - online
+    playing = sum(1 for c in cams if c.get("playback_state") == "PLAYING" or (c.get("status") == "connected" and not c.get("is_paused")))
+    paused = sum(1 for c in cams if c.get("playback_state") == "PAUSED" or (c.get("status") == "connected" and c.get("is_paused")))
+    standby = sum(1 for c in cams if c.get("playback_state") in ("STANDBY", "DISCONNECTED") or c.get("status") == "disconnected")
+    error = sum(1 for c in cams if c.get("playback_state") == "ERROR" or c.get("status") == "error")
+    connecting = sum(1 for c in cams if c.get("playback_state") == "CONNECTING" or c.get("status") == "connecting")
     return {
         "total_cameras": total,
         "online_cameras": online,
         "offline_cameras": offline,
+        "playing_cameras": playing,
+        "paused_cameras": paused,
+        "standby_cameras": standby,
+        "error_cameras": error,
+        "connecting_cameras": connecting,
         "cameras": cams,
     }
 
@@ -1330,6 +1340,20 @@ def get_camera_stream_status(camera_id: str):
     if not st:
         raise HTTPException(status_code=404, detail=f"Camera '{valid_cid}' not found.")
     return st
+
+
+@api_router.get("/live/cameras/{camera_id}/health")
+def get_camera_health(camera_id: str):
+    """Retrieve lightweight health telemetry and diagnostics for a specific camera."""
+    try:
+        valid_cid = validate_camera_id(camera_id)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    health = camera_stream_manager.get_camera_health(valid_cid)
+    if not health:
+        raise HTTPException(status_code=404, detail=f"Camera '{valid_cid}' not found.")
+    return health
 
 
 # ─────────────────────────────────────────────────────────────────────────────

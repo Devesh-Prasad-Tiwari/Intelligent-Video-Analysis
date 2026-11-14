@@ -453,7 +453,91 @@ python -m pytest tests/test_demo_system.py -v
 # Run complete camera management & streaming suite
 python -m pytest tests/test_camera_management.py tests/test_streaming.py tests/test_demo_system.py -v
 
-# Run entire SIH26187 test suite (70 tests)
+# Run entire SIH26187 test suite (75 tests)
+python -m pytest
+```
+
+---
+
+## Stage 12.2.2 — Nine-Camera Reliability, Grid Responsiveness & UI Polish
+
+Stage 12.2.2 addresses high-density 9-camera operational stability, eliminates standby classification discrepancies, implements lightweight camera health monitoring, delivers a fully responsive 3x3 multi-camera surveillance grid across all device viewports, and refactors camera cards into a structured 3-section layout.
+
+### 1. Root Cause & Fix for Ninth-Camera Standby Discrepancy
+
+- **Investigated Root Cause**:
+  1. *Transient Initialization State*: During batch initialization of 9 cameras, worker threads for simulated local video feeds were still acquiring their initial `cv2.VideoCapture` descriptors when the frontend's 3-second polling interval triggered.
+  2. *Naive Classification in Telemetry*: In `web/js/pages/live.js`, the demo telemetry strip calculated `stoppedCams` as `c.status !== 'connected'`. Consequently, any camera briefly in the `"connecting"` state was incorrectly counted as "Standby".
+  3. *Binary Status in API*: The backend previously reported only `status: "connected"` or `"disconnected"`.
+- **Engineering Resolution**:
+  - Added a bounded condition wait (`timeout=0.15s`) in `CameraStreamManager.connect_camera()` for simulated video sources, ensuring local feeds transition to `connected` before returning.
+  - Added fine-grained telemetry counters in `GET /api/live/cameras`: `playing_cameras`, `paused_cameras`, `standby_cameras`, `connecting_cameras`, and `error_cameras`.
+  - Refactored frontend telemetry parser in `live.js` so connecting/error cameras are never misclassified as standby.
+  - Verified: DOM and REST API both report `Total: 9, Online: 9, Playing: 9, Paused: 0, Standby: 0`.
+
+### 2. Lightweight Camera Health Monitoring
+
+Exposes comprehensive real-time diagnostics per camera feed without performance overhead:
+- **Endpoint**: `GET /api/live/cameras/{camera_id}/health`
+- **Monitored Attributes**:
+  - `camera_id` (str) & `camera_name` (str)
+  - `connection_state` (`CONNECTED`, `CONNECTING`, `DISCONNECTED`, `ERROR`)
+  - `worker_thread_state` (`ALIVE`, `STOPPED`, `TERMINATED`, `NONE`)
+  - `video_source_available` (bool)
+  - `frame_ingestion_state` (`ACTIVE`, `PAUSED`, `STALLED`, `OFFLINE`)
+  - `current_fps` (float)
+  - `last_received_frame_timestamp` (float)
+  - `current_playback_position` (int frame index)
+  - `playback_state` (`PLAYING`, `PAUSED`, `STANDBY`, `ERROR`)
+  - `error_message` (optional str)
+- **Stall & Failure Detection**:
+  - Ingestion stall detected if no new frame arrives within 3.5 seconds while playback is active.
+  - Worker thread termination or missing/unreadable video sources automatically flagged as `ERROR`.
+
+### 3. Responsive Surveillance Grid (Desktop, Laptop, Tablet & Mobile)
+
+Enhanced CSS Grid rules in `web/css/style.css` adapt seamlessly across all standard surveillance display viewports:
+- **Desktop ($\ge 1200\text{px}$)**: Full 3x3 high-density grid (`repeat(3, minmax(0, 1fr))`) for 9 cameras.
+- **Laptop / Tablet Landscape ($900\text{px} - 1200\text{px}$)**: Adaptive 2-column grid (`repeat(2, minmax(0, 1fr))`).
+- **Tablet Portrait / Mobile ($< 768\text{px}$)**: Single-column full-width cards (`minmax(0, 1fr)`).
+- **Navigation Bar Responsiveness**: Topbar navigation links collapse status text on tablet and convert into a touch-scrollable horizontal tab bar on mobile, guaranteeing zero horizontal page overflow (`scrollWidth <= clientWidth` across all resolutions).
+- **Layout Consistency**: Explicit user selections for 1-Cam, 2-Cam, 4-Cam, and 9-Cam layouts remain respected without style conflicts.
+
+### 4. Structured 3-Section Camera Card UI
+
+Every surveillance card is partitioned into three distinct sections:
+1. **Top Header**:
+   - Camera name with truncation ellipsis.
+   - Camera ID badge (`CAM_01`).
+   - Dynamic status badge (`SIMULATED LIVE`, `LIVE`, `PAUSED`, `OFFLINE`).
+   - Telemetry tag: Stream resolution & actual FPS (`320x240@6.2 fps`).
+   - Fullscreen expand button (`⛶`).
+2. **Video Area**:
+   - Rigid 16:9 aspect ratio (`aspect-ratio: 16 / 9`) container.
+   - Deep matte surveillance background (`#05070a`) preventing layout shifts.
+   - Letterboxed image rendering (`object-fit: contain`) with zero image distortion or stretching.
+3. **Bottom Section**:
+   - Location description and frame progression counter (`Frame X / Y`).
+   - Video source filename with full path tooltip and quick "Switch" modal button.
+   - Playback speed pills (`0.5x`, `1x`, `1.5x`, `2x`).
+   - Pause/Resume toggle and management actions (Stop, Edit, Delete).
+
+### 5. Automated Testing & Verification Suite
+
+- **Unit & Regression Suite**: 75 tests passing (`python -m pytest`, 100% pass rate).
+- **Automated Viewport Verification**: Executed `scripts/verify_and_screenshot_nine_grid.py`:
+  - Desktop ($1920 \times 1080$): `scrollWidth == clientWidth` (0px diff, 0 console errors).
+  - Laptop ($1366 \times 768$): `scrollWidth == clientWidth` (0px diff, 0 console errors).
+  - Tablet Landscape ($1024 \times 768$): `scrollWidth == clientWidth` (0px diff, 0 console errors).
+  - Tablet Portrait ($768 \times 1024$): `scrollWidth == clientWidth` (0px diff, 0 console errors).
+  - Mobile ($390 \times 844$): `scrollWidth == clientWidth` (0px diff, 0 console errors).
+  - Dashboard routes verified: `#review`, `#metrics`, `#umap`, `#upload`, `#live`.
+
+```powershell
+# Run Stage 12.2.2 health and 9-camera tests
+python -m pytest tests/test_demo_system.py -k "nine or health or stalled or terminated or missing" -v
+
+# Run full test suite (75 tests)
 python -m pytest
 ```
 

@@ -558,11 +558,18 @@ async function loadCamerasData() {
   }
 }
 
+export function cleanupLivePage() {
+  if (liveState.pollTimer) {
+    clearInterval(liveState.pollTimer);
+    liveState.pollTimer = null;
+  }
+}
+
 function updateDemoTelemetryStrip() {
   const simCams = liveState.cameras.filter((c) => c.is_demo);
-  const playingCams = simCams.filter((c) => c.status === 'connected' && !c.is_paused);
-  const pausedCams = simCams.filter((c) => c.status === 'connected' && c.is_paused);
-  const stoppedCams = simCams.filter((c) => c.status !== 'connected');
+  const playingCams = simCams.filter((c) => (c.playback_state === 'PLAYING') || (c.status === 'connected' && !c.is_paused));
+  const pausedCams = simCams.filter((c) => (c.playback_state === 'PAUSED') || (c.status === 'connected' && c.is_paused));
+  const stoppedCams = simCams.filter((c) => (c.playback_state === 'STANDBY' || c.playback_state === 'DISCONNECTED' || (c.status === 'disconnected' && c.playback_state !== 'CONNECTING')));
 
   const elTotal = document.getElementById('demo-stat-total');
   const elPlaying = document.getElementById('demo-stat-playing');
@@ -629,9 +636,9 @@ function updateCamerasGrid(container, cameras, previousCameras) {
       if (!card) return;
 
       const isOnline = cam.status === 'connected';
-      const isConnecting = cam.status === 'connecting';
-      const isError = cam.status === 'error';
-      const isPaused = Boolean(cam.is_paused);
+      const isConnecting = cam.status === 'connecting' || cam.playback_state === 'CONNECTING';
+      const isError = cam.status === 'error' || cam.playback_state === 'ERROR';
+      const isPaused = Boolean(cam.is_paused) || cam.playback_state === 'PAUSED';
 
       card.className = `camera-card ${isOnline ? 'online' : isError ? 'error' : ''}`;
 
@@ -658,7 +665,14 @@ function updateCamerasGrid(container, cameras, previousCameras) {
         }
       }
 
-      // Update FPS & Resolution in top HUD
+      // Update Camera Name & Tooltip
+      const nameEl = card.querySelector('.camera-name');
+      if (nameEl && cam.camera_name) {
+        nameEl.textContent = cam.camera_name;
+        nameEl.title = cam.camera_name;
+      }
+
+      // Update FPS & Resolution
       const fpsEl = card.querySelector('.card-fps-val');
       const resEl = card.querySelector('.card-res-val');
       if (fpsEl && cam.fps !== undefined) fpsEl.textContent = `${cam.fps} fps`;
@@ -670,6 +684,13 @@ function updateCamerasGrid(container, cameras, previousCameras) {
         frameEl.textContent = cam.total_frames
           ? `Frame ${cam.current_frame_pos} / ${cam.total_frames}`
           : `Frame ${cam.current_frame_pos}`;
+      }
+
+      // Update Status Pill in Footer
+      const statusPill = card.querySelector('.camera-footer-row-loc .status-pill');
+      if (statusPill) {
+        statusPill.className = `status-pill ${isOnline ? (isPaused ? 'warning' : 'connected') : 'disconnected'}`;
+        statusPill.textContent = isOnline ? (isPaused ? 'PAUSED' : 'STREAMING') : (isError ? 'ERROR' : isConnecting ? 'CONNECTING' : 'STANDBY');
       }
 
       // Update Pause / Resume button icon, text, and data-is-paused attribute
@@ -718,32 +739,82 @@ function updateCamerasGrid(container, cameras, previousCameras) {
 
 function renderCameraCardHtml(cam) {
   const isOnline = cam.status === 'connected';
-  const isError = cam.status === 'error';
-  const isPaused = Boolean(cam.is_paused);
+  const isConnecting = cam.status === 'connecting' || cam.playback_state === 'CONNECTING';
+  const isError = cam.status === 'error' || cam.playback_state === 'ERROR';
+  const isPaused = Boolean(cam.is_paused) || cam.playback_state === 'PAUSED';
   const speed = cam.playback_speed || 1.0;
+
+  const liveBadgeClass = isOnline
+    ? isPaused
+      ? 'live-indicator offline'
+      : cam.is_demo
+      ? 'live-indicator demo'
+      : 'live-indicator live'
+    : isConnecting
+    ? 'live-indicator connecting'
+    : isError
+    ? 'live-indicator error'
+    : 'live-indicator offline';
+
+  const liveBadgeText = isOnline
+    ? isPaused
+      ? 'PAUSED'
+      : cam.is_demo
+      ? 'SIMULATED LIVE'
+      : 'LIVE'
+    : isConnecting
+    ? 'CONNECTING...'
+    : isError
+    ? 'STREAM ERROR'
+    : 'STANDBY';
+
+  const fpsText = cam.fps !== undefined ? `${cam.fps} fps` : '-- fps';
+  const resText = cam.resolution || '--';
 
   return `
     <div class="camera-card ${isOnline ? 'online' : isError ? 'error' : ''}" data-camera-id="${cam.camera_id}">
-      <!-- Video Stage -->
+      <!-- 1. TOP HEADER -->
+      <div class="camera-card-header">
+        <div class="camera-card-header-row1">
+          <div class="camera-card-title-group">
+            <span class="camera-name" title="${escapeHtml(cam.camera_name)}">${escapeHtml(cam.camera_name)}</span>
+            <span class="mono camera-id-pill">${escapeHtml(cam.camera_id)}</span>
+          </div>
+          <button id="btn-fs-${cam.camera_id}" class="filter-btn btn-fullscreen" data-camera-id="${cam.camera_id}" title="Fullscreen view" style="padding: 0.15rem 0.45rem; font-size: 0.75rem; border-color: rgba(255,255,255,0.2);">
+            ⛶
+          </button>
+        </div>
+        <div class="camera-card-header-row2">
+          <div class="${liveBadgeClass}">
+            ${!isPaused && isOnline ? '<span class="live-dot"></span>' : ''}
+            <span>${liveBadgeText}</span>
+          </div>
+          <div class="camera-telemetry-tag mono">
+            <span class="card-res-val">${resText}</span> @ <span class="card-fps-val">${fpsText}</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- 2. VIDEO AREA -->
       <div class="camera-video-stage" id="stage-${cam.camera_id}">
         ${renderStageContent(cam)}
       </div>
 
-      <!-- Card Footer / Controls -->
-      <div style="padding: 0.85rem 1rem; display: flex; flex-direction: column; gap: 0.65rem; background: var(--bg-surface); border-top: 1px solid var(--border-subtle);">
+      <!-- 3. BOTTOM SECTION -->
+      <div class="camera-card-footer">
         <!-- Top Info Row -->
-        <div style="display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; flex-wrap: wrap;">
-          <div style="font-size: 0.78rem; color: var(--text-secondary); display: flex; align-items: center; gap: 0.35rem;">
+        <div class="camera-footer-row-loc">
+          <div class="camera-location-label" title="${escapeHtml(cam.location_description || 'Border Surveillance Zone')}">
             <span>📍</span>
             <span style="font-weight: 600; color: var(--text-primary);">${escapeHtml(cam.location_description || 'Border Surveillance Zone')}</span>
           </div>
 
-          <div style="display: flex; align-items: center; gap: 0.6rem;">
+          <div style="display: flex; align-items: center; gap: 0.4rem;">
             <span class="mono card-frame-val" style="font-size: 0.72rem; color: var(--text-muted);">
               ${cam.current_frame_pos ? (cam.total_frames ? `Frame ${cam.current_frame_pos} / ${cam.total_frames}` : `Frame ${cam.current_frame_pos}`) : ''}
             </span>
-            <span class="status-pill ${isOnline ? (isPaused ? 'warning' : 'connected') : 'disconnected'}" style="font-size: 0.68rem; padding: 0.15rem 0.5rem;">
-              ${isOnline ? (isPaused ? 'PAUSED' : 'STREAMING') : 'STANDBY'}
+            <span class="status-pill ${isOnline ? (isPaused ? 'warning' : 'connected') : 'disconnected'}" style="font-size: 0.68rem; padding: 0.12rem 0.45rem;">
+              ${isOnline ? (isPaused ? 'PAUSED' : 'STREAMING') : (isError ? 'ERROR' : isConnecting ? 'CONNECTING' : 'STANDBY')}
             </span>
           </div>
         </div>
@@ -751,22 +822,22 @@ function renderCameraCardHtml(cam) {
         <!-- Middle Source Row for Simulated Feeds -->
         ${
           cam.is_demo
-            ? `<div style="display: flex; align-items: center; justify-content: space-between; background: var(--bg-base); padding: 0.35rem 0.6rem; border-radius: var(--radius-sm); border: 1px solid var(--border-subtle); font-size: 0.72rem;">
-                 <div style="display: flex; align-items: center; gap: 0.4rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
-                   <span style="color: var(--text-muted);">SOURCE:</span>
-                   <span class="mono" style="color: var(--color-cyan); font-weight: 600;">${escapeHtml(cam.video_filename || cam.rtsp_url)}</span>
+            ? `<div class="camera-footer-row-source">
+                 <div style="display: flex; align-items: center; gap: 0.35rem; min-width: 0; flex: 1;">
+                   <span style="color: var(--text-muted); font-size: 0.68rem; flex-shrink: 0;">SRC:</span>
+                   <span class="mono camera-source-name" title="${escapeHtml(cam.video_filename || cam.rtsp_url)}">${escapeHtml(cam.video_filename || cam.rtsp_url)}</span>
                  </div>
-                 <button class="filter-btn btn-change-source" data-camera-id="${cam.camera_id}" style="padding: 0.15rem 0.45rem; font-size: 0.68rem;" title="Change video source">
+                 <button class="filter-btn btn-change-source" data-camera-id="${cam.camera_id}" style="padding: 0.15rem 0.45rem; font-size: 0.68rem; flex-shrink: 0;" title="Change video source">
                    🔄 Switch
                  </button>
                </div>`
-            : `<div class="mono" style="font-size: 0.7rem; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
+            : `<div class="mono" style="font-size: 0.68rem; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="${escapeHtml(cam.rtsp_url)}">
                  RTSP: ${escapeHtml(cam.rtsp_url)}
                </div>`
         }
 
         <!-- Bottom Controls Strip -->
-        <div style="display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; flex-wrap: wrap; margin-top: 0.2rem;">
+        <div class="camera-footer-row-controls">
           <!-- Speed Selector for Simulated Feeds -->
           ${
             cam.is_demo && isOnline
@@ -780,7 +851,7 @@ function renderCameraCardHtml(cam) {
           }
 
           <!-- Playback & Management Controls -->
-          <div style="display: flex; align-items: center; gap: 0.35rem;">
+          <div class="camera-controls-group">
             ${
               cam.is_demo && isOnline
                 ? `<button id="btn-pause-${cam.camera_id}" class="filter-btn btn-pause-toggle" data-camera-id="${cam.camera_id}" data-is-paused="${isPaused ? 'true' : 'false'}" style="padding: 0.35rem 0.65rem; font-size: 0.75rem;" title="${isPaused ? 'Resume playback' : 'Pause playback'}">
@@ -812,84 +883,28 @@ function renderCameraCardHtml(cam) {
 
 function renderStageContent(cam) {
   const isOnline = cam.status === 'connected';
-  const isConnecting = cam.status === 'connecting';
-  const isError = cam.status === 'error';
-  const isPaused = Boolean(cam.is_paused);
+  const isConnecting = cam.status === 'connecting' || cam.playback_state === 'CONNECTING';
+  const isError = cam.status === 'error' || cam.playback_state === 'ERROR';
 
-  const liveBadgeClass = isOnline
-    ? isPaused
-      ? 'live-indicator offline'
-      : cam.is_demo
-      ? 'live-indicator demo'
-      : 'live-indicator live'
-    : isConnecting
-    ? 'live-indicator connecting'
-    : isError
-    ? 'live-indicator error'
-    : 'live-indicator offline';
-
-  const liveBadgeText = isOnline
-    ? isPaused
-      ? 'PAUSED'
-      : cam.is_demo
-      ? 'SIMULATED LIVE'
-      : 'LIVE'
-    : isConnecting
-    ? 'CONNECTING...'
-    : isError
-    ? 'STREAM ERROR'
-    : 'STANDBY';
-
-  const fpsText = cam.fps !== undefined ? `${cam.fps} fps` : '-- fps';
-  const resText = cam.resolution || '--';
+  if (isOnline) {
+    return `<img src="/api/live/cameras/${cam.camera_id}/stream" class="camera-feed" alt="${escapeHtml(cam.camera_name)}" />`;
+  }
 
   return `
-    <!-- Top HUD Overlay -->
-    <div class="camera-hud-top">
-      <div style="display: flex; align-items: center; gap: 0.5rem;">
-        <div class="${liveBadgeClass}">
-          ${!isPaused && isOnline ? '<span class="live-dot"></span>' : ''}
-          <span>${liveBadgeText}</span>
-        </div>
-        <div style="display: flex; flex-direction: column;">
-          <span style="font-size: 0.82rem; font-weight: 700; color: #fff; text-shadow: 0 1px 3px rgba(0,0,0,0.8);">
-            ${escapeHtml(cam.camera_name)}
-          </span>
-          <span class="mono" style="font-size: 0.68rem; color: rgba(255,255,255,0.7);">
-            ${escapeHtml(cam.camera_id)}
-          </span>
-        </div>
+    <div class="camera-placeholder">
+      <div class="camera-placeholder-icon">${isError ? '⚠️' : isConnecting ? '⏳' : '📹'}</div>
+      <div class="camera-placeholder-title">${isError ? 'Stream Connection Error' : isConnecting ? 'Establishing Connection...' : 'Camera Standby'}</div>
+      <div class="camera-placeholder-msg">
+        ${escapeHtml(cam.error_message || (isConnecting ? 'Opening capture handle...' : 'Click Connect below to start live stream.'))}
       </div>
-
-      <div style="display: flex; align-items: center; gap: 0.4rem;">
-        <div class="mono" style="font-size: 0.7rem; color: var(--color-cyan); background: rgba(0,0,0,0.6); padding: 0.15rem 0.45rem; border-radius: var(--radius-sm); border: 1px solid rgba(255,255,255,0.15);">
-          <span class="card-res-val">${resText}</span> @ <span class="card-fps-val">${fpsText}</span>
-        </div>
-        <button id="btn-fs-${cam.camera_id}" class="filter-btn btn-fullscreen" data-camera-id="${cam.camera_id}" style="padding: 0.2rem 0.5rem; background: rgba(0,0,0,0.6); font-size: 0.75rem; border-color: rgba(255,255,255,0.2);" title="Fullscreen view">
-          ⛶
-        </button>
-      </div>
+      ${
+        !isConnecting
+          ? `<button class="btn-primary btn-stage-connect" data-camera-id="${cam.camera_id}" style="margin-top: 0.5rem; padding: 0.35rem 0.85rem; font-size: 0.78rem;">
+               ▶️ Connect Feed
+             </button>`
+          : ''
+      }
     </div>
-
-    <!-- Video Feed or Standby Placeholder -->
-    ${
-      isOnline
-        ? `<img src="/api/live/cameras/${cam.camera_id}/stream" class="camera-feed" alt="${escapeHtml(cam.camera_name)}" />`
-        : `<div class="camera-placeholder">
-             <div class="camera-placeholder-icon">${isError ? '⚠️' : isConnecting ? '⏳' : '📹'}</div>
-             <div class="camera-placeholder-title">${isError ? 'Stream Connection Error' : isConnecting ? 'Establishing Connection...' : 'Camera Standby'}</div>
-             <div class="camera-placeholder-msg">
-               ${escapeHtml(cam.error_message || (isConnecting ? 'Opening capture handle...' : 'Click Connect below to start live stream.'))}
-             </div>
-             ${
-               !isConnecting
-                 ? `<button class="btn-primary btn-stage-connect" data-camera-id="${cam.camera_id}" style="margin-top: 0.5rem; padding: 0.35rem 0.85rem; font-size: 0.78rem;">
-                      ▶️ Connect Feed
-                    </button>`
-                 : ''
-             }
-           </div>`
-    }
   `;
 }
 

@@ -378,3 +378,214 @@ def test_api_global_demo_endpoints(client):
     # Cleanup
     client.delete("/api/live/cameras/DEMO_G1")
     client.delete("/api/live/cameras/DEMO_G2")
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 6. Stage 12.2.2: Nine-Camera Reliability & Health Monitoring Tests
+# ─────────────────────────────────────────────────────────────────────────────
+
+def test_nine_simultaneous_cameras_start_and_run(temp_repo):
+    """Verify that nine valid simulated cameras run simultaneously with independent sources and no duplicates."""
+    sources = get_available_surveillance_sources()
+    assert len(sources) >= 9, "At least 9 video sources required."
+
+    manager = CameraStreamManager(repository=temp_repo)
+    camera_ids = [f"CAM_TEST_9_{i:02d}" for i in range(1, 10)]
+    assert len(set(camera_ids)) == 9, "Must have 9 unique camera IDs."
+
+    frame = np.zeros((32, 32, 3), dtype=np.uint8)
+
+    # Register all 9 cameras with distinct sources
+    for i, cid in enumerate(camera_ids):
+        src = sources[i % len(sources)]["absolute_path"]
+        req = CameraRegisterRequest(
+            camera_id=cid,
+            camera_name=f"Tactical Post {i+1}",
+            rtsp_url=src,
+            location_description=f"Sector {i+1}",
+            is_demo=True,
+        )
+        temp_repo.add_camera(req)
+
+        # Mock VideoCapture to keep unit test fast and decoupled from disk I/O
+        mock_cap = MagicMock()
+        mock_cap.isOpened.return_value = True
+        mock_cap.read.return_value = (True, frame)
+        mock_cap.get.side_effect = lambda prop: 30.0 if prop == cv2.CAP_PROP_FPS else 100.0
+
+        with patch("cv2.VideoCapture", return_value=mock_cap):
+            res = manager.connect_camera(cid)
+            assert res["status"] in ("connected", "connecting")
+
+    time.sleep(0.3)
+    registered = manager.get_registered_cameras()
+    assert len(registered) == 9
+
+    # Verify all 9 cameras are connected, thread running, and reporting health
+    for cam in registered:
+        cid = cam["camera_id"]
+        assert cid in camera_ids
+        health = cam["health"]
+        assert health["worker_thread_state"] == "running"
+        assert health["video_source_available"] is True
+        assert health["playback_state"] in ("PLAYING", "CONNECTED")
+        assert cam["status"] == "connected"
+
+    manager.shutdown()
+
+
+def test_missing_source_reported_with_error(temp_repo):
+    """Verify that a missing or invalid source reports an explicit error without affecting other cameras."""
+    sources = get_available_surveillance_sources()
+    manager = CameraStreamManager(repository=temp_repo)
+
+    # 1. Healthy camera
+    healthy_id = "CAM_TEST_HEALTHY"
+    temp_repo.add_camera(CameraRegisterRequest(
+        camera_id=healthy_id,
+        camera_name="Healthy Camera",
+        rtsp_url=sources[0]["absolute_path"],
+        is_demo=True,
+    ))
+
+    # 2. Camera with missing source: register with valid path then simulate source deletion
+    broken_id = "CAM_TEST_BROKEN_SRC"
+    temp_repo.add_camera(CameraRegisterRequest(
+        camera_id=broken_id,
+        camera_name="Broken Camera",
+        rtsp_url=sources[1]["absolute_path"],
+        is_demo=True,
+    ))
+
+    # Connect healthy camera with mock
+    mock_cap = MagicMock()
+    mock_cap.isOpened.return_value = True
+    mock_cap.read.return_value = (True, np.zeros((32, 32, 3), dtype=np.uint8))
+    mock_cap.get.side_effect = lambda prop: 30.0 if prop == cv2.CAP_PROP_FPS else 50.0
+
+    with patch("cv2.VideoCapture", return_value=mock_cap):
+        manager.connect_camera(healthy_id)
+
+    # Broken camera worker pointing to a missing file
+    fake_path = str(DATA_DIR / "deleted_border_source.mp4")
+    worker_broken = CameraStreamWorker(
+        camera_id=broken_id,
+        rtsp_url=fake_path,
+        repository=temp_repo,
+        is_demo=True,
+    )
+    manager.workers[broken_id] = worker_broken
+
+    time.sleep(0.2)
+
+    healthy_health = manager.get_camera_health(healthy_id)
+    broken_health = manager.get_camera_health(broken_id)
+
+    assert healthy_health["playback_state"] in ("PLAYING", "CONNECTED")
+    assert healthy_health["video_source_available"] is True
+
+    # Broken camera must show explicit error and unavailable source
+    assert broken_health["video_source_available"] is False
+    assert broken_health["playback_state"] == "ERROR"
+    assert "Video source file not found" in broken_health["error_message"]
+
+    manager.shutdown()
+
+
+def test_stalled_frame_detection(temp_repo):
+    """Verify that stalled frame ingestion (> 3.5s without new frames) is detected and flagged."""
+    cid = "CAM_TEST_STALLED"
+    sources = get_available_surveillance_sources()
+
+    temp_repo.add_camera(CameraRegisterRequest(
+        camera_id=cid,
+        camera_name="Stall Detector Cam",
+        rtsp_url=sources[0]["absolute_path"],
+        is_demo=True,
+    ))
+
+    worker = CameraStreamWorker(
+        camera_id=cid,
+        rtsp_url=sources[0]["absolute_path"],
+        repository=temp_repo,
+        is_demo=True,
+    )
+
+    worker.status = "connected"
+    worker.is_paused = False
+    # Set last frame to 5.0 seconds in the past
+    worker._last_frame_epoch = time.time() - 5.0
+
+    health = worker.get_health()
+    assert health["frame_ingestion_state"] == "stalled"
+    assert health["playback_state"] == "ERROR"
+    assert "Frame ingestion stalled" in health["error_message"]
+    assert health["current_fps"] == 0.0
+
+
+def test_terminated_worker_thread_detection(temp_repo):
+    """Verify that a terminated worker thread is detected by health monitoring."""
+    cid = "CAM_TEST_TERMINATED"
+    sources = get_available_surveillance_sources()
+
+    worker = CameraStreamWorker(
+        camera_id=cid,
+        rtsp_url=sources[0]["absolute_path"],
+        repository=temp_repo,
+        is_demo=True,
+    )
+
+    # Simulate thread that was started but is no longer alive
+    mock_thread = MagicMock()
+    mock_thread.is_alive.return_value = False
+    worker._thread = mock_thread
+    worker.status = "connected"
+
+    health = worker.get_health()
+    assert health["worker_thread_state"] == "terminated"
+    assert health["playback_state"] == "ERROR"
+    assert "terminated unexpectedly" in health["error_message"]
+
+
+def test_camera_health_api_endpoint(client):
+    """Test GET /api/live/cameras/{camera_id}/health API endpoint."""
+    sources = get_available_surveillance_sources()
+    cid = "CAM_HEALTH_API_01"
+
+    # Register camera
+    client.post("/api/live/cameras/demo", json={
+        "camera_id": cid,
+        "camera_name": "Health Telemetry API Station",
+        "video_path": sources[0]["absolute_path"],
+        "auto_connect": False,
+    })
+
+    # Query health before connect (should be STANDBY)
+    res_health_before = client.get(f"/api/live/cameras/{cid}/health")
+    assert res_health_before.status_code == 200
+    h_before = res_health_before.json()
+    assert h_before["camera_id"] == cid
+    assert h_before["playback_state"] == "STANDBY"
+    assert h_before["video_source_available"] is True
+    assert h_before["worker_thread_state"] == "stopped"
+
+    # Connect camera
+    client.post(f"/api/live/cameras/{cid}/connect")
+    time.sleep(0.5)
+
+    # Query health after connect
+    res_health_after = client.get(f"/api/live/cameras/{cid}/health")
+    assert res_health_after.status_code == 200
+    h_after = res_health_after.json()
+    assert h_after["camera_id"] == cid
+    assert h_after["connection_state"] in ("CONNECTED", "CONNECTING")
+    assert h_after["playback_state"] in ("PLAYING", "CONNECTING")
+    assert "current_fps" in h_after
+    assert "frame_ingestion_state" in h_after
+
+    # 404 for unknown camera
+    res_404 = client.get("/api/live/cameras/NON_EXISTENT_CAM_999/health")
+    assert res_404.status_code == 404
+
+    # Cleanup
+    client.delete(f"/api/live/cameras/{cid}")
