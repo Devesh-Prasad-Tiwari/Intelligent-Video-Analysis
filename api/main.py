@@ -1753,6 +1753,18 @@ class ValidationRunRequest(BaseModel):
     executed_by: Optional[str] = Field("Operator", max_length=64)
 
 
+class RobustnessRunRequest(BaseModel):
+    intensity: Optional[float] = Field(0.5, ge=0.1, le=1.0)
+    seed: Optional[int] = Field(42, ge=1)
+    executed_by: Optional[str] = Field("Operator", max_length=64)
+
+
+class RobustnessConfigUpdate(BaseModel):
+    default_intensity: Optional[float] = Field(None, ge=0.1, le=1.0)
+    default_seed: Optional[int] = Field(None, ge=1)
+    auto_evaluate_on_startup: Optional[bool] = None
+
+
 @api_router.get("/live/cameras/{camera_id}/motion-energy")
 def get_camera_motion_energy_endpoint(camera_id: str):
     """
@@ -2182,6 +2194,97 @@ def get_correlation_diagnostics_endpoint(
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e))
     return motion_analytics_manager.get_correlation_diagnostics(source_id=source_id, target_id=target_id)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Stage 12.3.6: Environmental Robustness & Operational Reliability Endpoints
+# ─────────────────────────────────────────────────────────────────────────────
+
+@api_router.get("/live/analytics/robustness/summary")
+def get_robustness_summary_endpoint():
+    """
+    Returns the latest environmental robustness evaluation summary,
+    including overall pass/fail status, false motion/anomaly rates,
+    recovery times, latency, and scientific disclaimer.
+    """
+    return motion_analytics_manager.get_robustness_summary()
+
+
+@api_router.get("/live/analytics/robustness/scenarios")
+def get_robustness_scenarios_endpoint():
+    """
+    Returns specifications and parameters for all 10 environmental perturbation scenarios.
+    """
+    return {
+        "timestamp": datetime.datetime.now().isoformat(),
+        "total_scenarios": 10,
+        "scenarios": motion_analytics_manager.get_robustness_scenarios(),
+    }
+
+
+@api_router.get("/live/analytics/robustness/history")
+def get_robustness_history_endpoint(limit: int = Query(10, ge=1, le=50)):
+    """
+    Returns historical environmental robustness evaluation runs persisted in SQLite.
+    """
+    return {
+        "timestamp": datetime.datetime.now().isoformat(),
+        "limit": limit,
+        "history": motion_analytics_manager.get_robustness_history(limit=limit),
+    }
+
+
+@api_router.post("/live/analytics/robustness/run")
+def run_robustness_suite_endpoint(req: Optional[RobustnessRunRequest] = None):
+    """
+    Executes the 10-scenario environmental robustness evaluation suite on demand.
+    Computes baseline adaptation durations, recovery latencies, and updates SQLite run history.
+    """
+    intensity = req.intensity if req and req.intensity is not None else 0.5
+    seed = req.seed if req and req.seed is not None else 42
+    return motion_analytics_manager.run_robustness_suite(intensity=intensity, seed=seed)
+
+
+@api_router.get("/live/analytics/robustness/diagnostics")
+def get_environmental_diagnostics_endpoint(
+    camera_id: Optional[str] = Query(None, description="Optional camera ID filter"),
+):
+    """
+    Evaluates real-time environmental condition indicators (e.g., lighting disturbance,
+    camera vibration, low light, frame delivery delay) for active camera feeds.
+    """
+    if camera_id:
+        try:
+            camera_id = validate_camera_id(camera_id)
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+    return motion_analytics_manager.get_environmental_diagnostics(camera_id=camera_id)
+
+
+@api_router.get("/live/analytics/robustness/camera-health")
+def get_standardized_camera_health_endpoint():
+    """
+    Returns standardized operational health classification for all registered cameras:
+    HEALTHY, DEGRADED, STALLED, RECONNECTING, DISCONNECTED.
+    """
+    return motion_analytics_manager.get_standardized_camera_health()
+
+
+@api_router.get("/live/analytics/robustness/config")
+def get_robustness_config_endpoint():
+    """
+    Returns current environmental robustness evaluation configuration parameters.
+    """
+    return motion_analytics_manager.get_robustness_config()
+
+
+@api_router.put("/live/analytics/robustness/config")
+def update_robustness_config_endpoint(req: RobustnessConfigUpdate):
+    """
+    Updates environmental robustness configuration settings.
+    """
+    updates = {k: v for k, v in (req.model_dump() if hasattr(req, "model_dump") else req.dict()).items() if v is not None}
+    return motion_analytics_manager.update_robustness_config(updates=updates)
 
 
 

@@ -1044,9 +1044,6 @@ python -m pytest tests/test_correlation_validation.py tests/test_correlation_cal
 
 # Run verification, benchmarks, and Selenium screenshot capture across 5 viewports
 python scripts/verify_correlation_validation.py
-
-# Run full repository test suite (161 tests)
-python -m pytest
 ```
 
 Captured verification screenshots:
@@ -1055,9 +1052,77 @@ Captured verification screenshots:
 - `docs/screenshots/39_correlation_diagnostics.png`: Diagnostics panel with diagnostic codes and pair inspector.
 - `docs/screenshots/40_calibration_configuration.png`: Calibration configuration sliders and form controls.
 
-# Run full repository test suite (136 tests)
+---
+
+## Stage 12.3.6 — Environmental Robustness & Real-World Scenario Evaluation
+
+Stage 12.3.6 introduces a rigorous, controlled environmental robustness evaluation framework to quantify algorithm stability and recovery kinetics under diverse physical and digital perturbations.
+
+> [!IMPORTANT]
+> **Scientific Evaluation Boundary**: All environmental perturbation evaluations operate on synthetic scenes or video frames in-memory with isolated component instances. Synthetic perturbation metrics measure algorithmic resilience and software correctness; they do **NOT** represent real-world meteorological or operational surveillance accuracy. Strict boundaries prohibit biometric identity, facial recognition, and person Re-ID.
+
+### 1. 10 Controlled Environmental Scenarios
+
+| Scenario | Category | Description | Primary Metric |
+|---|---|---|---|
+| `SUDDEN_ILLUMINATION_CHANGE` | Illumination | Sudden global brightness step across frame | False Anomaly Rate & Recovery Time |
+| `GRADUAL_LIGHTING_CHANGE` | Illumination | Continuous illumination ramp (dawn/dusk transition) | Baseline Adaptation Duration |
+| `LOW_LIGHT_CONDITIONS` | Illumination | Low scene luminance with Gaussian sensor grain | Motion Noise Resilience |
+| `CAMERA_VIBRATION` | Mechanical | Structural vibration jitter along pole axes | High-aspect contour suppression |
+| `BACKGROUND_MOVEMENT` | Environmental | Repetitive foliage/tree branch swaying in sub-region | False positive motion rate |
+| `RAIN_LIKE_DISTURBANCE` | Meteorological | Angled translucent precipitation streaks across frame | Contours count dispersion |
+| `REPEATED_MOTION_BURSTS` | Periodic | Intermittent pulsed activity (e.g. rotating radar/beacon) | Baseline dampening stability |
+| `FRAME_DROP_FEED_INTERRUPTION` | Network | Frame drops and transport delivery stalling | Ingestion latency classification |
+| `COMPRESSION_DEGRADATION` | Compression | Low-bitrate JPEG blockiness and quantization noise | Quantization noise floor |
+| `MIXED_CONDITIONS` | Compound | Combined low-light, wind vibration, and rain streaks | Overall suite robustness score |
+
+### 2. Standardized Camera Health States
+
+Every camera feed worker telemetry is mapped to five operational health classifications:
+- `HEALTHY` (Emerald `#10b981`): Active ingestion at nominal frame rate ($\ge 10\,\text{fps}$), thread alive, no delivery stalls.
+- `DEGRADED` (Amber `#f59e0b`): Low frame rate ($< 10\,\text{fps}$) or waiting for initial frame packets.
+- `STALLED` (Orange `#f97316`): Ingestion halted, no frame packets delivered for $> 3.5\,\text{s}$.
+- `RECONNECTING` (Cyan `#06b6d4`): Reconnection thread attempting handshake with video source.
+- `DISCONNECTED` (Slate `#64748b`): Worker stopped or camera set to standby.
+
+### 3. Baseline Recovery Kinetics & Adaptation
+
+Evaluates exponential moving average (EMA) baseline resilience during and after perturbations:
+- **Baseline Adaptation Duration**: Time (s) required for baseline tracker to stabilize at new ambient activity level.
+- **Peak Baseline Deviation ($\Delta$ EMA)**: Maximum deviation in motion energy observed during disturbance.
+- **Re-Stabilization Time**: Elapsed time from perturbation cessation until normal anomaly scoring resumes ($\le 4.0\,\text{s}$ operational target).
+
+### 4. REST API Reference (Stage 12.3.6)
+
+| Method | Endpoint | Description |
+|---|---|---|
+| `GET` | `/live/analytics/robustness/summary` | Overall robustness KPIs (Score, Passed, FMR, FAR, Recovery, Latency) |
+| `GET` | `/live/analytics/robustness/scenarios` | Specifications for all 10 environmental perturbation scenarios |
+| `GET` | `/live/analytics/robustness/history` | Historical evaluation runs persisted in SQLite (`limit` parameter) |
+| `POST` | `/live/analytics/robustness/run` | Executes on-demand 10-scenario environmental evaluation suite |
+| `GET` | `/live/analytics/robustness/diagnostics` | Real-time environmental diagnostic indicators for active feeds |
+| `GET` | `/live/analytics/robustness/camera-health` | Standardized health states (HEALTHY, DEGRADED, STALLED, RECONNECTING, DISCONNECTED) |
+| `GET` | `/live/analytics/robustness/config` | Environmental robustness configuration parameters |
+| `PUT` | `/live/analytics/robustness/config` | Updates environmental evaluation configuration settings |
+
+### 5. Verification & Dashboards
+
+```powershell
+# Run Stage 12.3.6 unit and integration tests (22 tests)
+python -m pytest tests/test_environmental_scenarios.py tests/test_environmental_robustness.py tests/test_baseline_recovery.py tests/test_camera_health_reliability.py tests/test_robustness_api.py -v
+
+# Run verification, benchmarks, and Selenium screenshot capture across 5 viewports
+python scripts/verify_environmental_robustness.py
+
+# Run full repository test suite (183 tests)
 python -m pytest
 ```
+
+Captured verification screenshots:
+- `docs/screenshots/41_environmental_robustness_dashboard.png`: Full Stage 12.3.6 dashboard with disclaimer, KPIs, scenario comparison, and camera health.
+- `docs/screenshots/42_environmental_scenario_comparison.png`: 10-Scenario performance table with FMR, FAR, baseline deviation, and latency.
+- `docs/screenshots/43_baseline_recovery_analysis.png`: Adaptive baseline recovery kinetics and deviation metrics cards.
+- `docs/screenshots/44_camera_health_reliability.png`: Standardized camera health grid (HEALTHY, DEGRADED, STALLED, RECONNECTING, DISCONNECTED) with diagnostic indicators.
 
 ---
 

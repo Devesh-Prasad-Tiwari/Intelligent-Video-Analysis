@@ -68,6 +68,19 @@ from api.correlation_validation import (
     ControlledValidationFramework,
     DiagnosticLabel,
 )
+from api.environmental_scenarios import (
+    EnvironmentalScenarioType,
+    EnvironmentalScenarioConfig,
+    EnvironmentalScenarioGenerator,
+    get_default_scenario_configs,
+)
+from api.environmental_robustness import (
+    EnvironmentalRobustnessEngine,
+    EnvironmentalDiagnosticsEngine,
+    CameraHealthClassifier,
+    CameraHealthState,
+    BaselineRecoveryAnalyzer,
+)
 
 log = logging.getLogger("sih26187.motion")
 
@@ -472,6 +485,10 @@ class CameraAnalyticsWorker:
 
         return stats
 
+    def get_latest_metrics(self) -> Dict[str, Any]:
+        """Alias for get_latest_stats."""
+        return self.get_latest_stats()
+
     def _run_loop(self) -> None:
         """Main non-blocking sampling loop."""
         target_interval = 1.0 / self.target_fps
@@ -617,6 +634,16 @@ class MotionAnalyticsManager:
             event_manager=self.correlation_event_manager,
             matching_window_seconds=calib_cfg.temporal_matching_window,
         )
+        # Stage 12.3.6: Environmental robustness & reliability evaluation
+        self.robustness_engine = EnvironmentalRobustnessEngine(camera_manager=self.camera_manager)
+        self.environmental_diagnostics_engine = EnvironmentalDiagnosticsEngine()
+        self.camera_health_classifier = CameraHealthClassifier()
+        self.baseline_recovery_analyzer = BaselineRecoveryAnalyzer()
+        self.robustness_config = {
+            "default_intensity": 0.5,
+            "default_seed": 42,
+            "auto_evaluate_on_startup": False,
+        }
         self.is_running: bool = False
         self._lock = threading.Lock()
 
@@ -1335,3 +1362,163 @@ class MotionAnalyticsManager:
             "total_diagnostics_evaluated": len(diagnostics_list),
             "diagnostics": diagnostics_list,
         }
+
+    # ─────────────────────────────────────────────────────────────────────────
+    # Stage 12.3.6: Environmental Robustness & Operational Reliability Methods
+    # ─────────────────────────────────────────────────────────────────────────
+
+    def get_robustness_summary(self) -> Dict[str, Any]:
+        """Return the latest environmental robustness evaluation summary."""
+        latest = self.robustness_engine.get_latest_results()
+        if latest is not None:
+            return latest
+        configs = get_default_scenario_configs()
+        return {
+            "run_id": "initial",
+            "timestamp": datetime.datetime.now().isoformat(),
+            "is_synthetic": True,
+            "scientific_disclaimer": "Environmental robustness evaluations measure algorithm stability against synthetic frame perturbations. They do NOT represent real-world meteorological or operational surveillance accuracy.",
+            "total_scenarios": len(configs),
+            "passed_scenarios": 0,
+            "failed_scenarios": 0,
+            "suite_robustness_score": 0.0,
+            "robustness_score": 0.0,
+            "overall_false_motion_rate": 0.0,
+            "overall_false_anomaly_rate": 0.0,
+            "average_baseline_recovery_sec": 0.0,
+            "average_processing_latency_ms": 0.0,
+            "execution_duration_sec": 0.0,
+            "scenario_results": [],
+        }
+
+    def get_robustness_scenarios(self) -> List[Dict[str, Any]]:
+        """Return descriptions and parameters for all 10 environmental scenarios."""
+        configs = get_default_scenario_configs()
+        return [cfg.to_dict() for cfg in configs]
+
+    def get_robustness_history(self, limit: int = 10) -> List[Dict[str, Any]]:
+        """Return historical environmental robustness evaluation runs."""
+        return self.robustness_engine.get_history(limit=limit)
+
+    def run_robustness_suite(self, intensity: float = 0.5, seed: int = 42) -> Dict[str, Any]:
+        """Execute the 10-scenario environmental robustness evaluation suite."""
+        return self.robustness_engine.run_robustness_suite(intensity=intensity, seed=seed)
+
+    def get_environmental_diagnostics(self, camera_id: Optional[str] = None) -> Dict[str, Any]:
+        """
+        Evaluate real-time environmental diagnostics for a camera or all active cameras.
+        """
+        if camera_id:
+            worker = self.workers.get(camera_id)
+            cam_worker = self.camera_manager.get_worker(camera_id)
+            health = cam_worker.get_health() if cam_worker else {}
+            b_stats = self.baseline_manager.get_baseline(camera_id)
+            curr_frame = None
+            if cam_worker:
+                frame_res = cam_worker.get_latest_frame()
+                if isinstance(frame_res, tuple) and len(frame_res) >= 2:
+                    curr_frame = frame_res[1]
+                elif isinstance(frame_res, np.ndarray):
+                    curr_frame = frame_res
+
+            m_metrics = worker.get_latest_metrics() if worker else {}
+            energy = float(m_metrics.get("motion_energy", 0.0))
+            contours_count = int(m_metrics.get("motion_contour_count", len(m_metrics.get("bounding_boxes", []))))
+            contours = m_metrics.get("bounding_boxes", [])
+            coverage = float(m_metrics.get("motion_percentage", 0.0))
+            mean_intensity = None
+            if curr_frame is not None and isinstance(curr_frame, np.ndarray) and curr_frame.size > 0:
+                import cv2
+                if len(curr_frame.shape) == 3:
+                    gray = cv2.cvtColor(curr_frame, cv2.COLOR_BGR2GRAY)
+                else:
+                    gray = curr_frame
+                mean_intensity = float(np.mean(gray))
+
+            ema_dev = energy - float(b_stats.get("ema_energy", 0.0))
+            diag = self.environmental_diagnostics_engine.diagnose_frame_conditions(
+                motion_energy=energy,
+                contours_count=contours_count,
+                bounding_boxes=contours,
+                spatial_coverage=coverage,
+                mean_intensity=mean_intensity,
+                ema_deviation=ema_dev,
+                time_since_last_frame=health.get("time_since_last_frame"),
+            )
+            return {
+                "camera_id": camera_id,
+                "timestamp": datetime.datetime.now().isoformat(),
+                "diagnostic": diag,
+                "mean_intensity": mean_intensity,
+                "motion_energy": energy,
+                "baseline_deviation": round(ema_dev, 2),
+            }
+
+        # All cameras
+        cams = self.camera_manager.list_cameras()
+        diagnostics = []
+        for c in cams:
+            cid = c["camera_id"]
+            d_res = self.get_environmental_diagnostics(camera_id=cid)
+            diagnostics.append(d_res)
+        return {
+            "timestamp": datetime.datetime.now().isoformat(),
+            "total_cameras": len(diagnostics),
+            "diagnostics": diagnostics,
+        }
+
+    def get_standardized_camera_health(self) -> Dict[str, Any]:
+        """
+        Return standardized health classification for all cameras:
+        HEALTHY, DEGRADED, STALLED, RECONNECTING, DISCONNECTED.
+        """
+        cams = self.camera_manager.list_cameras()
+        results = []
+        counts = {
+            CameraHealthState.HEALTHY.value: 0,
+            CameraHealthState.DEGRADED.value: 0,
+            CameraHealthState.STALLED.value: 0,
+            CameraHealthState.RECONNECTING.value: 0,
+            CameraHealthState.DISCONNECTED.value: 0,
+        }
+
+        for c in cams:
+            cid = c["camera_id"]
+            worker = self.camera_manager.get_worker(cid)
+            if worker:
+                h_data = worker.get_health()
+            else:
+                h_data = {
+                    "camera_id": cid,
+                    "connection_state": "DISCONNECTED",
+                    "worker_thread_state": "stopped",
+                    "frame_ingestion_state": "idle",
+                    "current_fps": 0.0,
+                }
+            classified = self.camera_health_classifier.classify_worker_health(h_data)
+            results.append(classified)
+            st = classified.get("health_state", classified.get("state", "DISCONNECTED"))
+            if st in counts:
+                counts[st] += 1
+
+        total = len(results)
+        healthy_pct = round((counts[CameraHealthState.HEALTHY.value] / max(1, total)) * 100.0, 1)
+
+        return {
+            "timestamp": datetime.datetime.now().isoformat(),
+            "total_cameras": total,
+            "summary_counts": counts,
+            "overall_healthy_percentage": healthy_pct,
+            "camera_health": results,
+        }
+
+    def get_robustness_config(self) -> Dict[str, Any]:
+        """Return environmental robustness configuration parameters."""
+        return dict(self.robustness_config)
+
+    def update_robustness_config(self, updates: Dict[str, Any]) -> Dict[str, Any]:
+        """Update environmental robustness configuration parameters."""
+        for k, v in updates.items():
+            if k in self.robustness_config:
+                self.robustness_config[k] = v
+        return dict(self.robustness_config)

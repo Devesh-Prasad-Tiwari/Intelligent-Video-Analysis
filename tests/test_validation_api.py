@@ -128,3 +128,4 @@ def test_correlation_diagnostics_pairwise(client):
     assert data["target_camera_id"] == "CAM_02"
     assert "diagnostics" in data
     assert "code" in data["diagnostics"]
+
