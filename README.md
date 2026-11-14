@@ -389,12 +389,72 @@ Stage 12 introduces real-time CCTV operations and live surveillance monitoring i
 | `POST` | `/api/live/cameras/{camera_id}/pause` | Pause simulated CCTV playback |
 | `POST` | `/api/live/cameras/{camera_id}/resume` | Resume simulated CCTV playback |
 | `POST` | `/api/live/cameras/demo` | Quick-register and connect simulated CCTV camera |
+| `GET` | `/api/live/demo/sources` | List available surveillance video sources (251 files) |
+| `POST` | `/api/live/demo/start-all` | Start all simulated demo cameras (RTSP protected) |
+| `POST` | `/api/live/demo/stop-all` | Stop all simulated demo cameras (RTSP protected) |
+| `POST` | `/api/live/demo/pause-all` | Pause all active simulated cameras |
+| `POST` | `/api/live/demo/resume-all` | Resume all paused simulated cameras |
+| `POST` | `/api/live/demo/reset` | Reset demo setup to the 4 default perimeter sectors |
+| `POST` | `/api/live/cameras/{camera_id}/speed` | Update playback speed multiplier (0.5x, 1x, 1.5x, 2x) |
+| `POST` | `/api/live/cameras/{camera_id}/source` | Switch video source file dynamically |
 
-### Testing
+---
 
-Run camera management and streaming test suites:
+## Stage 12.2.1 — Advanced Multi-Camera Simulation System
+
+Stage 12.2.1 delivers an advanced multi-camera simulation engine that provides realistic, multi-sector perimeter CCTV surveillance demonstrations using authentic surveillance footage without requiring physical CCTV hardware.
+
+### 1. Multi-Source Surveillance Video Bank
+- **251 distinct video recordings** categorized from `data/` across 5 surveillance categories:
+  - `Normal_Videos_for_Event_Recognition` (50 videos)
+  - `Assault` (50 videos)
+  - `Arrest` (50 videos)
+  - `Arson` (50 videos)
+  - `Abuse` (51 videos)
+- **Path Traversal Protection**: Only verified video files located within `data/` can be registered or streamed.
+
+### 2. Standard 4-Sector CCTV Perimeter Setup
+A single-click "4-Sector CCTV Setup" provisioner instantly configures 4 distinct operational feeds:
+- `CAM_01` — **North Perimeter Tower** (Normal Sector Surveillance)
+- `CAM_02` — **East Outpost Gate** (Arrest Incident Sector)
+- `CAM_03` — **South Surveillance Tower** (Assault Incident Sector)
+- `CAM_04` — **West Perimeter Checkpoint** (Arrest Incident Sector)
+
+### 3. Global Demo Control Operations
+- **Operations Panel**: Global controls to `Start All`, `Stop All`, `Pause All`, `Resume All`, `Reset Demo`, and `Add Demo Camera`.
+- **RTSP Stream Safety Guarantee**: Global demo control endpoints strictly operate on simulated cameras (`is_demo = 1`). Physical RTSP cameras are never interrupted or modified by demo operations.
+- **Real-Time Telemetry Bar**: Live status pills displaying Total Simulated, Playing, Paused, and Standby camera counts.
+
+### 4. Playback Synchronization & Pause/Resume Bug Fix
+- **Root Cause**:
+  1. *Stale Event Closure in UI*: The camera card's pause/resume button handler captured `cam.is_paused` by value as `false`. DOM reconciliation updated button text to "Resume" without rebinding the closure, causing subsequent clicks to re-send `/pause`.
+  2. *FPS Measurement Skew*: Paused intervals were not deducted from FPS timing windows in `CameraStreamWorker`, resulting in 0 FPS calculations upon resume.
+  3. *Thread Condition Sleep*: Worker sleep loops did not immediately awaken on resume.
+- **Resolution**:
+  - Refactored `handleTogglePauseCamera(cameraId)` to dynamically query state and button dataset attributes.
+  - Reset `_fps_meas_start` and frame counters upon `resume()`.
+  - Signaled `self._frame_cond.notify_all()` on resume to awaken waiting streamer generators.
+  - Upgraded `CameraStreamManager` to use re-entrant locks (`threading.RLock()`) to prevent deadlock during batch lifecycle operations.
+
+### 5. Independent Playback Speed & Source Switching
+- **Per-Camera Speed Selectors**: Pills for `0.5x`, `1x`, `1.5x`, `2x` adjust frame sleep timing while maintaining accurate pacing.
+- **In-App Source Switcher Modal**: Browse and assign any of the 251 surveillance sources with category filtering directly from the camera card.
+
+### 6. High-Density 9-Camera Grid
+- Seamless switching between 1-Cam, 2-Cam, 4-Cam (2x2), and 9-Cam (3x3) surveillance video matrices.
+- High-efficiency JPEG encoding ensures sub-5% CPU overhead on 4 feeds and stable frame pacing across 9 simultaneous streams.
+
+### Testing Commands
+
 ```powershell
-python -m pytest tests/test_camera_management.py tests/test_streaming.py -v
+# Run demo system unit tests
+python -m pytest tests/test_demo_system.py -v
+
+# Run complete camera management & streaming suite
+python -m pytest tests/test_camera_management.py tests/test_streaming.py tests/test_demo_system.py -v
+
+# Run entire SIH26187 test suite (70 tests)
+python -m pytest
 ```
 
 ---

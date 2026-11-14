@@ -1,13 +1,16 @@
 """
 api/camera_manager.py
 =====================
-Stage 12.1 & 12.2 – Live Surveillance Camera Management & Real-Time CCTV Video Streaming
+Stage 12.1, 12.2 & 12.2.1 – Live Surveillance Camera Management & Advanced Multi-Camera Simulation System
 
 Provides:
   - SQLite persistence for CCTV / IP camera configurations in reviews.db (including is_demo flag).
-  - Input validation, path traversal protection, and secure RTSP URL password masking.
-  - Thread-safe frame distribution buffer (MJPEG multipart/x-mixed-replace) supporting multiple viewers.
-  - Simulated CCTV camera support (continuous loop, pause/resume, FPS pacing, read-only on dataset).
+  - Multi-source demo video manager with independent video sources, playback speeds, and positions.
+  - Thread-safe latest-frame cache and MJPEG streaming generator decoupled from frame capture.
+  - Fix for pause/resume state synchronization (no busy-waiting, exact position preservation, condition variable wakeup).
+  - Global demo control operations: Start All, Stop All, Pause All, Resume All, Reset Demo (restricted to simulated feeds).
+  - Playback speed control (0.5x, 1.0x, 1.5x, 2.0x) with accurate frame pacing.
+  - Video source management with strict path traversal validation restricted to data/.
   - Independent CameraStreamWorker threads with automatic reconnection and exponential backoff.
   - Graceful shutdown and resource cleanup for cv2.VideoCapture.
 """
@@ -151,6 +154,15 @@ class CameraUpdateRequest(BaseModel):
         return v
 
 
+class CameraSpeedRequest(BaseModel):
+    speed: float = Field(..., ge=0.25, le=4.0, description="Playback speed multiplier (0.5, 1.0, 1.5, 2.0)")
+
+
+class CameraChangeSourceRequest(BaseModel):
+    video_path: Optional[str] = None
+    video_id: Optional[str] = None
+
+
 class CameraInfo(BaseModel):
     camera_id: str
     camera_name: str
@@ -158,6 +170,11 @@ class CameraInfo(BaseModel):
     location_description: Optional[str] = None
     is_demo: bool = False
     is_paused: bool = False
+    playback_speed: float = 1.0
+    current_frame_pos: int = 0
+    total_frames: int = 0
+    video_filename: Optional[str] = None
+    source_dataset: str = "UCF-Crime Surveillance Dataset"
     status: str = "disconnected"  # "disconnected" | "connecting" | "connected" | "error"
     connection_timestamp: Optional[str] = None
     last_seen: Optional[str] = None
@@ -324,6 +341,7 @@ class CameraStreamWorker:
     Manages an independent capture loop and reconnection lifecycle for one camera.
     Maintains a thread-safe latest-frame buffer and JPEG cache, allowing multiple
     browser viewers to stream simultaneously via MJPEG without reopening RTSP streams.
+    Supports pause/resume, playback speed pacing, and video looping.
     """
 
     def __init__(
@@ -354,6 +372,15 @@ class CameraStreamWorker:
         self.resolution: Optional[str] = None
         self.fps: Optional[float] = None
         self.is_paused: bool = False
+        self.playback_speed: float = 1.0
+
+        # Video metadata & position
+        self.current_frame_pos: int = 0
+        self.total_frames: int = 0
+        self.video_filename: Optional[str] = (
+            pathlib.Path(rtsp_url).name if (is_demo and not rtsp_url.startswith(("rtsp://", "http://"))) else None
+        )
+        self.source_dataset: str = "UCF-Crime Surveillance Dataset"
 
         # Thread management & synchronization
         self._thread: Optional[threading.Thread] = None
@@ -409,16 +436,80 @@ class CameraStreamWorker:
         self.repository.update_status(self.camera_id, status="disconnected")
 
     def pause(self) -> None:
-        """Pause playback for simulated/demo camera."""
+        """Pause playback for simulated/demo camera without advancing video position."""
         with self._frame_cond:
             self.is_paused = True
-            log.info("Camera '%s' paused.", self.camera_id)
+            log.info("Camera '%s' paused at frame %d.", self.camera_id, self.current_frame_pos)
 
     def resume(self) -> None:
-        """Resume playback for simulated/demo camera."""
+        """Resume playback from exactly the paused position."""
         with self._frame_cond:
             self.is_paused = False
-            log.info("Camera '%s' resumed.", self.camera_id)
+            self._fps_meas_start = time.time()
+            self._frames_since_meas = 0
+            self._frame_cond.notify_all()
+            log.info("Camera '%s' resumed from frame %d.", self.camera_id, self.current_frame_pos)
+
+    def set_playback_speed(self, speed: float) -> float:
+        """Set playback speed multiplier (e.g. 0.5x, 1.0x, 1.5x, 2.0x)."""
+        valid_speed = max(0.25, min(float(speed), 4.0))
+        with self._frame_cond:
+            self.playback_speed = valid_speed
+            self._fps_meas_start = time.time()
+            self._frames_since_meas = 0
+            self._frame_cond.notify_all()
+            log.info("Camera '%s' speed set to %.2fx.", self.camera_id, self.playback_speed)
+        return self.playback_speed
+
+    def reset_playback(self) -> None:
+        """Reset video position to frame 0 and resume."""
+        with self._frame_cond:
+            if self._cap and self.is_demo:
+                try:
+                    self._cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
+                    self.current_frame_pos = 0
+                except Exception as e:
+                    log.warning("Reset playback failed for camera '%s': %s", self.camera_id, e)
+            self.is_paused = False
+            self._fps_meas_start = time.time()
+            self._frames_since_meas = 0
+            self._frame_cond.notify_all()
+            log.info("Camera '%s' reset to frame 0.", self.camera_id)
+
+    def change_source(self, new_source: str) -> None:
+        """Switch video source dynamically."""
+        valid_path = validate_demo_video_path(new_source) if self.is_demo else validate_stream_url(new_source)
+        with self._lock:
+            self.raw_url = valid_path
+            self.video_filename = pathlib.Path(valid_path).name if self.is_demo else None
+            if self._cap:
+                try:
+                    self._cap.release()
+                except Exception:
+                    pass
+                self._cap = None
+            self.current_frame_pos = 0
+            self._fps_meas_start = time.time()
+            self._frames_since_meas = 0
+            # Open new capture
+            cap = self._open_capture(valid_path)
+            if cap and cap.isOpened():
+                self._cap = cap
+                try:
+                    self.total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+                except Exception:
+                    self.total_frames = 0
+                ret, frame = cap.read()
+                if ret and frame is not None:
+                    ok, buf = cv2.imencode(".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), self.jpeg_quality])
+                    if ok:
+                        with self._frame_cond:
+                            self.latest_frame = frame
+                            self._latest_jpeg = buf.tobytes()
+                            self._frame_id += 1
+                            self.current_frame_pos = 1
+                            self._frame_cond.notify_all()
+        log.info("Camera '%s' source changed to %s.", self.camera_id, self.video_filename or self.raw_url)
 
     def _open_capture(self, source: str) -> Optional[cv2.VideoCapture]:
         """Safely open VideoCapture with timeout properties if supported."""
@@ -443,6 +534,7 @@ class CameraStreamWorker:
             if self.is_demo:
                 try:
                     source = validate_demo_video_path(self.raw_url)
+                    self.video_filename = pathlib.Path(source).name
                 except Exception as e:
                     self.status = "error"
                     self.error_message = f"Invalid demo video source: {e}"
@@ -452,7 +544,7 @@ class CameraStreamWorker:
             else:
                 source = self.raw_url
 
-            log.info("Attempting connection to camera '%s' (masked URL: %s, demo=%s)...",
+            log.info("Connecting to camera '%s' (masked URL: %s, demo=%s)...",
                      self.camera_id, mask_stream_url(self.raw_url), self.is_demo)
             self.status = "connecting"
             self.repository.update_status(self.camera_id, status="connecting")
@@ -497,9 +589,14 @@ class CameraStreamWorker:
             if fps_val <= 0 or fps_val > 120 or np.isnan(fps_val):
                 fps_val = 25.0
 
+            try:
+                self.total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+            except Exception:
+                self.total_frames = 0
+            self.current_frame_pos = 1
+
             self.resolution = f"{w}x{h}"
             self.fps = round(float(fps_val), 1)
-            target_frame_interval = 1.0 / max(5.0, min(self.fps, 60.0))
             self.connection_timestamp = datetime.datetime.now().isoformat()
             self.last_seen = self.connection_timestamp
             self.status = "connected"
@@ -535,9 +632,9 @@ class CameraStreamWorker:
             while not self._stop_event.is_set():
                 loop_start = time.time()
 
-                # If paused, keep latest frame and sleep
+                # If paused, keep latest frame and sleep without advancing position
                 if self.is_paused:
-                    time.sleep(0.05)
+                    time.sleep(0.04)
                     continue
 
                 ret, frame = cap.read()
@@ -545,6 +642,7 @@ class CameraStreamWorker:
                     if self.is_demo:
                         # Seamless loop for demo video
                         cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
+                        self.current_frame_pos = 0
                         ret, frame = cap.read()
                         if not ret or frame is None:
                             log.warning("Demo camera '%s' reached end of video and loop failed.", self.camera_id)
@@ -558,6 +656,10 @@ class CameraStreamWorker:
                         continue
 
                 consecutive_read_failures = 0
+                try:
+                    self.current_frame_pos = int(cap.get(cv2.CAP_PROP_POS_FRAMES))
+                except Exception:
+                    pass
 
                 # Encode frame to JPEG once for all viewers
                 ok, buf = cv2.imencode(".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), self.jpeg_quality])
@@ -581,9 +683,12 @@ class CameraStreamWorker:
                     self._fps_meas_start = now
                     self._frames_since_meas = 0
 
-                # Frame pacing
+                # Frame pacing respecting playback_speed
+                speed = max(0.25, min(self.playback_speed, 4.0))
+                nominal_fps = max(5.0, min(self.fps or 25.0, 60.0))
+                target_interval = (1.0 / nominal_fps) / speed
                 compute_time = time.time() - loop_start
-                sleep_time = target_frame_interval - compute_time
+                sleep_time = target_interval - compute_time
                 if sleep_time > 0:
                     time.sleep(sleep_time)
 
@@ -667,6 +772,11 @@ class CameraStreamWorker:
             "status": self.status,
             "is_demo": self.is_demo,
             "is_paused": self.is_paused,
+            "playback_speed": self.playback_speed,
+            "current_frame_pos": self.current_frame_pos,
+            "total_frames": self.total_frames,
+            "video_filename": self.video_filename,
+            "source_dataset": self.source_dataset,
             "error_message": self.error_message,
             "connection_timestamp": self.connection_timestamp,
             "last_seen": self.last_seen,
@@ -678,19 +788,19 @@ class CameraStreamWorker:
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# Stream Manager: Coordinator of Independent Cameras
+# Stream Manager: Coordinator of Independent Cameras & Global Demo Operations
 # ─────────────────────────────────────────────────────────────────────────────
 
 class CameraStreamManager:
     """
     Manages active camera workers, prevents duplicate connections,
-    and guarantees graceful shutdown.
+    guarantees graceful shutdown, and coordinates global demo controls.
     """
 
     def __init__(self, repository: Optional[CameraRepository] = None):
         self.repository = repository or CameraRepository()
         self.workers: Dict[str, CameraStreamWorker] = {}
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
 
     def get_registered_cameras(self) -> List[Dict[str, Any]]:
         """List all cameras with masked URLs, demo flags, and live status overlay."""
@@ -703,6 +813,13 @@ class CameraStreamManager:
                 cam_copy = dict(cam)
                 cam_copy["is_demo"] = bool(cam.get("is_demo", 0))
                 cam_copy["is_paused"] = False
+                cam_copy["playback_speed"] = 1.0
+                cam_copy["current_frame_pos"] = 0
+                cam_copy["total_frames"] = 0
+                cam_copy["video_filename"] = (
+                    pathlib.Path(cam["rtsp_url"]).name if cam_copy["is_demo"] else None
+                )
+                cam_copy["source_dataset"] = "UCF-Crime Surveillance Dataset"
 
                 # Mask credentials
                 cam_copy["rtsp_url"] = mask_stream_url(cam["rtsp_url"])
@@ -713,6 +830,11 @@ class CameraStreamManager:
                     cam_copy["status"] = worker.status
                     cam_copy["is_paused"] = worker.is_paused
                     cam_copy["is_demo"] = worker.is_demo
+                    cam_copy["playback_speed"] = worker.playback_speed
+                    cam_copy["current_frame_pos"] = worker.current_frame_pos
+                    cam_copy["total_frames"] = worker.total_frames
+                    if worker.video_filename:
+                        cam_copy["video_filename"] = worker.video_filename
                     cam_copy["error_message"] = worker.error_message
                     if worker.last_seen:
                         cam_copy["last_seen"] = worker.last_seen
@@ -735,6 +857,13 @@ class CameraStreamManager:
         cam_copy = dict(cam)
         cam_copy["is_demo"] = bool(cam.get("is_demo", 0))
         cam_copy["is_paused"] = False
+        cam_copy["playback_speed"] = 1.0
+        cam_copy["current_frame_pos"] = 0
+        cam_copy["total_frames"] = 0
+        cam_copy["video_filename"] = (
+            pathlib.Path(cam["rtsp_url"]).name if cam_copy["is_demo"] else None
+        )
+        cam_copy["source_dataset"] = "UCF-Crime Surveillance Dataset"
         cam_copy["rtsp_url"] = mask_stream_url(cam["rtsp_url"])
 
         with self._lock:
@@ -743,6 +872,11 @@ class CameraStreamManager:
                 cam_copy["status"] = worker.status
                 cam_copy["is_demo"] = worker.is_demo
                 cam_copy["is_paused"] = worker.is_paused
+                cam_copy["playback_speed"] = worker.playback_speed
+                cam_copy["current_frame_pos"] = worker.current_frame_pos
+                cam_copy["total_frames"] = worker.total_frames
+                if worker.video_filename:
+                    cam_copy["video_filename"] = worker.video_filename
                 cam_copy["error_message"] = worker.error_message
                 cam_copy["last_seen"] = worker.last_seen
                 cam_copy["resolution"] = worker.resolution
@@ -819,7 +953,12 @@ class CameraStreamManager:
             if not worker:
                 raise KeyError(f"Camera '{camera_id}' is not connected.")
             worker.pause()
-            return {"status": "paused", "camera_id": camera_id, "is_paused": True}
+            return {
+                "status": "paused",
+                "camera_id": camera_id,
+                "is_paused": True,
+                "frame_pos": worker.current_frame_pos,
+            }
 
     def resume_camera(self, camera_id: str) -> Dict[str, Any]:
         """Resume playback on paused camera stream."""
@@ -828,7 +967,147 @@ class CameraStreamManager:
             if not worker:
                 raise KeyError(f"Camera '{camera_id}' is not connected.")
             worker.resume()
-            return {"status": "resumed", "camera_id": camera_id, "is_paused": False}
+            return {
+                "status": "resumed",
+                "camera_id": camera_id,
+                "is_paused": False,
+                "frame_pos": worker.current_frame_pos,
+            }
+
+    def set_camera_speed(self, camera_id: str, speed: float) -> Dict[str, Any]:
+        """Change playback speed multiplier for camera."""
+        with self._lock:
+            worker = self.workers.get(camera_id)
+            if not worker:
+                raise KeyError(f"Camera '{camera_id}' is not connected.")
+            applied_speed = worker.set_playback_speed(speed)
+            return {
+                "status": "success",
+                "camera_id": camera_id,
+                "playback_speed": applied_speed,
+            }
+
+    def change_camera_source(self, camera_id: str, new_source: str) -> Dict[str, Any]:
+        """Change video source for simulated camera."""
+        valid_cid = validate_camera_id(camera_id)
+        cam = self.repository.get_camera(valid_cid)
+        if not cam:
+            raise KeyError(f"Camera '{valid_cid}' not found in registry.")
+
+        is_demo = bool(cam.get("is_demo", 0))
+        valid_path = validate_demo_video_path(new_source) if is_demo else validate_stream_url(new_source)
+
+        # Update in database
+        self.repository.update_camera(valid_cid, CameraUpdateRequest(rtsp_url=valid_path))
+
+        with self._lock:
+            worker = self.workers.get(valid_cid)
+            if worker:
+                worker.change_source(valid_path)
+
+        return {
+            "status": "success",
+            "camera_id": valid_cid,
+            "rtsp_url": mask_stream_url(valid_path),
+            "video_filename": pathlib.Path(valid_path).name,
+        }
+
+    # ─────────────────────────────────────────────────────────────────────────
+    # Global Demo Operations (Restricted to Simulated / Demo Cameras)
+    # ─────────────────────────────────────────────────────────────────────────
+
+    def start_all_simulated(self) -> Dict[str, Any]:
+        """Start / connect all registered simulated cameras."""
+        cams = self.repository.list_cameras()
+        sim_cams = [c for c in cams if c.get("is_demo")]
+        started: List[str] = []
+
+        for c in sim_cams:
+            cid = c["camera_id"]
+            with self._lock:
+                worker = self.workers.get(cid)
+                is_running = worker and worker.status in ("connected", "connecting")
+            if not is_running:
+                try:
+                    self.connect_camera(cid)
+                    started.append(cid)
+                except Exception as e:
+                    log.warning("Failed to start simulated camera '%s': %s", cid, e)
+        return {
+            "status": "success",
+            "started_cameras": started,
+            "total_simulated": len(sim_cams),
+        }
+
+    def stop_all_simulated(self) -> Dict[str, Any]:
+        """Safely stop and disconnect all simulated cameras."""
+        stopped: List[str] = []
+        with self._lock:
+            for cid, worker in list(self.workers.items()):
+                if worker.is_demo:
+                    try:
+                        worker.stop()
+                        self.repository.update_status(cid, status="disconnected")
+                        stopped.append(cid)
+                    except Exception as e:
+                        log.warning("Failed to stop simulated camera '%s': %s", cid, e)
+                    self.workers.pop(cid, None)
+
+        return {
+            "status": "success",
+            "stopped_cameras": stopped,
+        }
+
+    def pause_all_simulated(self) -> Dict[str, Any]:
+        """Pause all active simulated cameras at their current positions."""
+        paused: List[str] = []
+        with self._lock:
+            for cid, worker in self.workers.items():
+                if worker.is_demo and worker.status == "connected":
+                    worker.pause()
+                    paused.append(cid)
+
+        return {
+            "status": "success",
+            "paused_cameras": paused,
+        }
+
+    def resume_all_simulated(self) -> Dict[str, Any]:
+        """Resume all paused simulated cameras from their previous positions."""
+        resumed: List[str] = []
+        with self._lock:
+            for cid, worker in self.workers.items():
+                if worker.is_demo and worker.is_paused:
+                    worker.resume()
+                    resumed.append(cid)
+
+        return {
+            "status": "success",
+            "resumed_cameras": resumed,
+        }
+
+    def reset_demo(self) -> Dict[str, Any]:
+        """Reset simulated playback positions to frame 0 and restart demo."""
+        cams = self.repository.list_cameras()
+        sim_cams = [c for c in cams if c.get("is_demo")]
+        reset_ids: List[str] = []
+
+        for c in sim_cams:
+            cid = c["camera_id"]
+            with self._lock:
+                worker = self.workers.get(cid)
+            if worker:
+                worker.reset_playback()
+                reset_ids.append(cid)
+            else:
+                self.connect_camera(cid)
+                reset_ids.append(cid)
+
+        return {
+            "status": "success",
+            "reset_cameras": reset_ids,
+            "total_simulated": len(sim_cams),
+        }
 
     def get_stream_worker(self, camera_id: str) -> Optional[CameraStreamWorker]:
         """Retrieve active CameraStreamWorker instance."""
@@ -857,3 +1136,57 @@ class CameraStreamManager:
 
 # Global Singleton Stream Manager
 camera_stream_manager = CameraStreamManager()
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Video Source Management Helper
+# ─────────────────────────────────────────────────────────────────────────────
+
+def get_available_surveillance_sources() -> List[Dict[str, Any]]:
+    """
+    List approved surveillance videos from the dataset (read-only).
+    Restricted strictly to DATA_DIR.
+    """
+    sources: List[Dict[str, Any]] = []
+    # Search for mp4 and avi files inside DATA_DIR
+    extensions = ("*.mp4", "*.avi")
+    video_paths: List[pathlib.Path] = []
+    for ext in extensions:
+        video_paths.extend(DATA_DIR.rglob(ext))
+
+    # Sort for deterministic display
+    video_paths = sorted(video_paths, key=lambda p: p.name)
+
+    for idx, vp in enumerate(video_paths):
+        # Determine category / dataset partition from directory name
+        parent_name = vp.parent.name
+        if "Normal" in parent_name or "Normal" in vp.name:
+            cat = "Normal Surveillance"
+        elif "Assault" in parent_name or "Assault" in vp.name:
+            cat = "Assault Tactical"
+        elif "Arrest" in parent_name or "Arrest" in vp.name:
+            cat = "Arrest / Checkpoint Incident"
+        elif "Arson" in parent_name or "Arson" in vp.name:
+            cat = "Arson / Fire Perimeter"
+        elif "Abuse" in parent_name or "Abuse" in vp.name:
+            cat = "Abuse / Boundary Breach"
+        else:
+            cat = "Perimeter Surveillance"
+
+        try:
+            rel = str(vp.relative_to(ROOT)).replace("\\", "/")
+        except ValueError:
+            rel = str(vp).replace("\\", "/")
+
+        size_mb = round(vp.stat().st_size / (1024 * 1024), 2)
+        sources.append({
+            "source_id": f"SRC_{idx+1:03d}",
+            "filename": vp.name,
+            "relative_path": rel,
+            "absolute_path": str(vp),
+            "category": cat,
+            "dataset": "UCF-Crime Surveillance Dataset",
+            "size_mb": size_mb,
+        })
+
+    return sources

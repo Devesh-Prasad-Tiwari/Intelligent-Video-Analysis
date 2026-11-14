@@ -347,3 +347,4 @@ def test_demo_camera_registration_endpoint(client):
 
     # Cleanup
     client.delete("/api/live/cameras/DEMO_TEST_SECTOR_01")
+

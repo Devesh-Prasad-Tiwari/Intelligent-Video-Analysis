@@ -1,18 +1,18 @@
 /**
  * web/js/pages/live.js
  * ====================
- * Stage 12.1 & 12.2 – Live Surveillance Camera Management & Real-Time CCTV Video Streaming
+ * Stage 12.1, 12.2 & 12.2.1 – Live Surveillance Camera Management & Advanced Multi-Camera Simulation System
  *
  * Requirements:
- * - Multi-camera responsive grid layouts (1-cam, 2-cam, 4-cam 2x2, 9-cam 3x3).
- * - Real-time MJPEG live stream display via /api/live/cameras/{id}/stream.
- * - Top & bottom HUD overlays: Live indicator, camera name, ID, location, actual FPS, resolution.
- * - Simulated CCTV demo streams: Looping surveillance videos, pause/resume controls.
- * - 1-Click Quick Setup for 4 Border Surveillance Cameras.
- * - Fullscreen video view overlay.
- * - Stream offline/error placeholders with reconnect controls.
- * - Camera registration, editing, and deletion with masked credentials.
- * - Polling for telemetry updates without flickering or restarting active video streams.
+ * - Fix Resume Button bug with dynamic state lookup and accurate UI toggling.
+ * - Multi-source demo video system with distinct surveillance footage per camera.
+ * - Global Demo Control Panel: Start All, Stop All, Pause All, Resume All, Reset Demo, Add Demo Camera.
+ * - Independent playback speed controls (0.5x, 1x, 1.5x, 2x) per camera.
+ * - Video source manager and source change modal restricted strictly to approved dataset videos.
+ * - Grid layouts: 1-cam focus, 2-cam, 4-cam (2x2), 9-cam (3x3).
+ * - Live HUD overlays: Pulsing SIMULATED LIVE badge, camera name, ID, sector, actual FPS, resolution, video source.
+ * - Fullscreen video view modal.
+ * - Non-flickering DOM updates during background telemetry polling.
  */
 
 import { showToast } from '../app.js';
@@ -24,9 +24,11 @@ let liveState = {
   offlineCameras: 0,
   gridLayout: 'grid-4', // 'grid-1' | 'grid-2' | 'grid-4' | 'grid-9'
   pollTimer: null,
-  activeModalMode: null, // 'register' | 'edit' | 'demo' | null
+  activeModalMode: null, // 'register' | 'edit' | 'demo' | 'change-source' | null
   editingCameraId: null,
+  sourceTargetCameraId: null,
   sampleVideos: [],
+  availableSources: [],
   fullscreenCameraId: null,
 };
 
@@ -63,17 +65,13 @@ export async function renderLivePage(container) {
         </div>
 
         <!-- Action Buttons -->
-        <button id="btn-quick-demo-cameras" class="filter-btn" style="color: var(--color-cyan); border-color: rgba(6, 182, 212, 0.4); display: inline-flex; align-items: center; gap: 0.35rem;" title="1-Click Launch 4 Border Sector Cameras">
+        <button id="btn-quick-demo-cameras" class="filter-btn" style="color: var(--color-cyan); border-color: rgba(6, 182, 212, 0.4); display: inline-flex; align-items: center; gap: 0.35rem;" title="1-Click Launch 4 Suggested Border Sector Cameras">
           <span>⚡</span>
-          <span>Quick 4-Cam Demo</span>
+          <span>4-Sector CCTV Setup</span>
         </button>
-        <button id="btn-open-demo-modal" class="filter-btn" style="display: inline-flex; align-items: center; gap: 0.35rem;" title="Add simulated camera from dataset">
-          <span>🎥</span>
-          <span>Add Demo Stream</span>
-        </button>
-        <button id="btn-open-register-modal" class="btn-primary" style="display: inline-flex; align-items: center; gap: 0.35rem;" title="Register IP / RTSP Camera">
+        <button id="btn-open-register-modal" class="btn-primary" style="display: inline-flex; align-items: center; gap: 0.35rem;" title="Register Physical IP / RTSP Camera">
           <span>➕</span>
-          <span>Register Camera</span>
+          <span>Register RTSP Camera</span>
         </button>
       </div>
     </div>
@@ -102,6 +100,65 @@ export async function renderLivePage(container) {
       </div>
     </section>
 
+    <!-- Global Demo Operations Control Panel -->
+    <section class="demo-control-panel">
+      <div class="demo-panel-header">
+        <div style="display: flex; align-items: center; gap: 0.6rem;">
+          <span style="font-size: 1.2rem;">🎮</span>
+          <div>
+            <h3 style="font-size: 0.95rem; font-weight: 700; color: var(--text-primary); margin: 0;">
+              Simulated CCTV Demo Operations
+            </h3>
+            <span style="font-size: 0.72rem; color: var(--text-muted);">
+              Global controls operate exclusively on simulated camera workers (physical RTSP streams remain untouched).
+            </span>
+          </div>
+        </div>
+
+        <!-- Telemetry Summary -->
+        <div class="demo-telemetry-strip">
+          <div class="demo-telemetry-item">
+            <span>Simulated:</span>
+            <span class="demo-telemetry-num" id="demo-stat-total">0</span>
+          </div>
+          <div class="demo-telemetry-item">
+            <span style="color: #10b981;">● Playing:</span>
+            <span class="demo-telemetry-num" id="demo-stat-playing" style="color: #10b981;">0</span>
+          </div>
+          <div class="demo-telemetry-item">
+            <span style="color: #f59e0b;">⏸️ Paused:</span>
+            <span class="demo-telemetry-num" id="demo-stat-paused" style="color: #f59e0b;">0</span>
+          </div>
+          <div class="demo-telemetry-item">
+            <span style="color: var(--text-muted);">⏹️ Standby:</span>
+            <span class="demo-telemetry-num" id="demo-stat-stopped">0</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Action Buttons Strip -->
+      <div class="demo-actions-strip">
+        <button id="btn-global-start-all" class="filter-btn" style="color: #10b981; border-color: rgba(16, 185, 129, 0.4);" title="Start / connect all registered simulated cameras">
+          <span>▶️</span> Start All
+        </button>
+        <button id="btn-global-pause-all" class="filter-btn" style="color: #f59e0b; border-color: rgba(245, 158, 11, 0.4);" title="Freeze all simulated cameras at current position">
+          <span>⏸️</span> Pause All
+        </button>
+        <button id="btn-global-resume-all" class="filter-btn" style="color: var(--color-cyan); border-color: rgba(6, 182, 212, 0.4);" title="Resume all paused simulated cameras">
+          <span>⏯️</span> Resume All
+        </button>
+        <button id="btn-global-stop-all" class="filter-btn" style="color: var(--color-danger); border-color: rgba(239, 68, 68, 0.4);" title="Safely stop all simulated cameras">
+          <span>⏹️</span> Stop All
+        </button>
+        <button id="btn-global-reset-demo" class="filter-btn" title="Reset all simulated cameras to frame 0 and restart">
+          <span>🔄</span> Reset Demo
+        </button>
+        <button id="btn-open-demo-modal" class="btn-primary" style="padding: 0.35rem 0.85rem; font-size: 0.78rem;" title="Add another simulated CCTV camera">
+          <span>➕</span> Add Demo Camera
+        </button>
+      </div>
+    </section>
+
     <!-- Surveillance Grid Section -->
     <section style="margin-top: 1.5rem;">
       <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.85rem;">
@@ -109,7 +166,7 @@ export async function renderLivePage(container) {
           <span>📺</span>
           <span>Live CCTV Surveillance Grid</span>
           <span class="mono" style="font-size: 0.72rem; color: var(--text-muted); background: var(--bg-surface); padding: 0.15rem 0.45rem; border-radius: var(--radius-sm); border: 1px solid var(--border-subtle);" id="grid-layout-label">
-            Layout: 4-Cam Grid
+            Layout: 4-Cam Grid (2x2)
           </span>
         </div>
         <div style="display: flex; gap: 0.5rem; align-items: center;">
@@ -187,21 +244,21 @@ export async function renderLivePage(container) {
         </div>
         <form id="demo-camera-form" style="display: flex; flex-direction: column; gap: 1rem;">
           <p style="font-size: 0.82rem; color: var(--text-secondary); margin: 0;">
-            Select a held-out border surveillance video from the dataset to stream as a continuously looping live CCTV feed.
+            Select a distinct surveillance video from approved dataset directories to stream as an independent simulated CCTV feed.
           </p>
 
           <div>
             <label style="font-size: 0.8rem; font-weight: 600; color: var(--text-secondary); display: block; margin-bottom: 0.35rem;">
               Camera Identifier:
             </label>
-            <input type="text" id="demo-input-camera-id" class="input-field" placeholder="e.g. DEMO_SECTOR_01" required>
+            <input type="text" id="demo-input-camera-id" class="input-field" placeholder="e.g. CAM_BORDER_05" required>
           </div>
 
           <div>
             <label style="font-size: 0.8rem; font-weight: 600; color: var(--text-secondary); display: block; margin-bottom: 0.35rem;">
               Camera Name:
             </label>
-            <input type="text" id="demo-input-camera-name" class="input-field" placeholder="e.g. East Perimeter Simulated Tower" required>
+            <input type="text" id="demo-input-camera-name" class="input-field" placeholder="e.g. Tactical Observation Bunker" required>
           </div>
 
           <div>
@@ -212,7 +269,7 @@ export async function renderLivePage(container) {
               <option value="">Loading surveillance videos...</option>
             </select>
             <span style="font-size: 0.72rem; color: var(--text-muted); display: block; margin-top: 0.2rem;">
-              Videos are sourced strictly from held-out test split in data/ (read-only mode).
+              Sourced strictly from approved dataset directories (read-only mode).
             </span>
           </div>
 
@@ -220,7 +277,7 @@ export async function renderLivePage(container) {
             <label style="font-size: 0.8rem; font-weight: 600; color: var(--text-secondary); display: block; margin-bottom: 0.35rem;">
               Location / Sector:
             </label>
-            <input type="text" id="demo-input-location" class="input-field" placeholder="e.g. Forward Operating Base Alpha">
+            <input type="text" id="demo-input-location" class="input-field" placeholder="e.g. High-Altitude Ridge Observation Post">
           </div>
 
           <div style="display: flex; justify-content: flex-end; gap: 0.75rem; margin-top: 0.5rem;">
@@ -233,13 +290,55 @@ export async function renderLivePage(container) {
       </div>
     </div>
 
+    <!-- Change Video Source Modal -->
+    <div id="change-source-modal" class="modal-backdrop" style="display: none;">
+      <div class="modal-card" style="max-width: 650px;">
+        <div class="modal-header">
+          <h3 id="change-source-modal-title">🔄 Change Video Source</h3>
+          <button class="toast-close" id="btn-close-source-modal" aria-label="Close modal">&times;</button>
+        </div>
+        <div style="display: flex; flex-direction: column; gap: 1rem;">
+          <p style="font-size: 0.82rem; color: var(--text-secondary); margin: 0;">
+            Select any approved surveillance recording from the dataset to dynamically reassign to this camera feed.
+          </p>
+
+          <div>
+            <label style="font-size: 0.8rem; font-weight: 600; color: var(--text-secondary); display: block; margin-bottom: 0.35rem;">
+              Filter Source by Category:
+            </label>
+            <select id="source-filter-category" class="input-field" style="width: 100%; margin-bottom: 0.5rem;">
+              <option value="ALL">All Categories</option>
+              <option value="Normal">Normal Surveillance</option>
+              <option value="Assault">Assault Tactical</option>
+              <option value="Arrest">Arrest / Checkpoint Incident</option>
+              <option value="Arson">Arson / Fire Perimeter</option>
+              <option value="Abuse">Abuse / Boundary Breach</option>
+            </select>
+          </div>
+
+          <div>
+            <label style="font-size: 0.8rem; font-weight: 600; color: var(--text-secondary); display: block; margin-bottom: 0.35rem;">
+              Select Surveillance Video:
+            </label>
+            <div id="source-list-container" style="max-height: 280px; overflow-y: auto; border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); background: var(--bg-base); padding: 0.5rem; display: flex; flex-direction: column; gap: 0.4rem;">
+              <div style="padding: 1rem; text-align: center; color: var(--text-muted);">Loading sources...</div>
+            </div>
+          </div>
+
+          <div style="display: flex; justify-content: flex-end; gap: 0.75rem; margin-top: 0.5rem;">
+            <button type="button" id="btn-cancel-source-modal" class="filter-btn" style="padding: 0.5rem 1rem;">Cancel</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
     <!-- Fullscreen Video Modal -->
     <div id="camera-fullscreen-modal" class="camera-fullscreen-modal" style="display: none;">
       <div class="camera-fullscreen-header">
         <div style="display: flex; align-items: center; gap: 0.8rem;">
           <div id="fs-live-badge" class="live-indicator live">
             <span class="live-dot"></span>
-            <span id="fs-live-text">LIVE</span>
+            <span id="fs-live-text">SIMULATED LIVE</span>
           </div>
           <div>
             <div id="fs-camera-name" style="font-weight: 700; color: var(--text-primary); font-size: 1.05rem;">Camera Name</div>
@@ -268,7 +367,7 @@ export async function renderLivePage(container) {
 
   // Initial data load
   await loadCamerasData();
-  await loadSampleVideos();
+  await loadAvailableSources();
 
   // Polling every 3 seconds while active
   liveState.pollTimer = setInterval(loadCamerasData, 3000);
@@ -288,11 +387,22 @@ function setupLivePageEvents(container) {
   const demoModalBackdrop = container.querySelector('#demo-stream-modal');
   const demoForm = container.querySelector('#demo-camera-form');
 
+  const closeSourceModalBtn = container.querySelector('#btn-close-source-modal');
+  const cancelSourceModalBtn = container.querySelector('#btn-cancel-source-modal');
+  const sourceModalBackdrop = container.querySelector('#change-source-modal');
+  const sourceCatFilter = container.querySelector('#source-filter-category');
+
   const quickDemoBtn = container.querySelector('#btn-quick-demo-cameras');
   const refreshBtn = container.querySelector('#btn-refresh-cameras');
 
+  // Global Demo Controls
+  const startAllBtn = container.querySelector('#btn-global-start-all');
+  const pauseAllBtn = container.querySelector('#btn-global-pause-all');
+  const resumeAllBtn = container.querySelector('#btn-global-resume-all');
+  const stopAllBtn = container.querySelector('#btn-global-stop-all');
+  const resetDemoBtn = container.querySelector('#btn-global-reset-demo');
+
   // Fullscreen elements
-  const fsModal = container.querySelector('#camera-fullscreen-modal');
   const closeFsBtn = container.querySelector('#btn-close-fullscreen');
 
   // Layout switcher buttons
@@ -306,9 +416,7 @@ function setupLivePageEvents(container) {
     });
   });
 
-  if (openModalBtn) {
-    openModalBtn.addEventListener('click', () => openCameraModal('register'));
-  }
+  if (openModalBtn) openModalBtn.addEventListener('click', () => openCameraModal('register'));
   if (closeModalBtn) closeModalBtn.addEventListener('click', closeCameraModal);
   if (cancelModalBtn) cancelModalBtn.addEventListener('click', closeCameraModal);
   if (modalBackdrop) {
@@ -318,9 +426,7 @@ function setupLivePageEvents(container) {
   }
   if (form) form.addEventListener('submit', handleCameraFormSubmit);
 
-  if (openDemoModalBtn) {
-    openDemoModalBtn.addEventListener('click', openDemoModal);
-  }
+  if (openDemoModalBtn) openDemoModalBtn.addEventListener('click', openDemoModal);
   if (closeDemoModalBtn) closeDemoModalBtn.addEventListener('click', closeDemoModal);
   if (cancelDemoModalBtn) cancelDemoModalBtn.addEventListener('click', closeDemoModal);
   if (demoModalBackdrop) {
@@ -330,15 +436,27 @@ function setupLivePageEvents(container) {
   }
   if (demoForm) demoForm.addEventListener('submit', handleDemoCameraSubmit);
 
-  if (quickDemoBtn) {
-    quickDemoBtn.addEventListener('click', handleQuickDemoSetup);
+  if (closeSourceModalBtn) closeSourceModalBtn.addEventListener('click', closeChangeSourceModal);
+  if (cancelSourceModalBtn) cancelSourceModalBtn.addEventListener('click', closeChangeSourceModal);
+  if (sourceModalBackdrop) {
+    sourceModalBackdrop.addEventListener('click', (e) => {
+      if (e.target === sourceModalBackdrop) closeChangeSourceModal();
+    });
+  }
+  if (sourceCatFilter) {
+    sourceCatFilter.addEventListener('change', () => renderSourceSelectionList(sourceCatFilter.value));
   }
 
-  if (closeFsBtn) {
-    closeFsBtn.addEventListener('click', closeFullscreenModal);
-  }
+  // Global operations handlers
+  if (startAllBtn) startAllBtn.addEventListener('click', handleGlobalStartAll);
+  if (pauseAllBtn) pauseAllBtn.addEventListener('click', handleGlobalPauseAll);
+  if (resumeAllBtn) resumeAllBtn.addEventListener('click', handleGlobalResumeAll);
+  if (stopAllBtn) stopAllBtn.addEventListener('click', handleGlobalStopAll);
+  if (resetDemoBtn) resetDemoBtn.addEventListener('click', handleGlobalResetDemo);
 
-  // Keyboard shortcut: Esc closes modals
+  if (quickDemoBtn) quickDemoBtn.addEventListener('click', handleQuickDemoSetup);
+  if (closeFsBtn) closeFsBtn.addEventListener('click', closeFullscreenModal);
+
   window.addEventListener('keydown', handleGlobalKeyDown);
 
   if (refreshBtn) {
@@ -358,6 +476,7 @@ function handleGlobalKeyDown(e) {
     closeFullscreenModal();
     closeCameraModal();
     closeDemoModal();
+    closeChangeSourceModal();
   }
 }
 
@@ -379,23 +498,25 @@ function setGridLayout(layoutClass) {
   }
 }
 
-async function loadSampleVideos() {
+async function loadAvailableSources() {
   try {
-    const res = await fetch('/api/videos/samples');
+    const res = await fetch('/api/live/demo/sources');
     if (!res.ok) return;
     const data = await res.json();
-    liveState.sampleVideos = data.samples || [];
+    liveState.availableSources = data.sources || [];
 
+    // Populate the dropdown in Add Demo Camera modal
     const select = document.getElementById('demo-select-video');
-    if (select && liveState.sampleVideos.length > 0) {
-      select.innerHTML = liveState.sampleVideos
-        .map((s, idx) => `
-          <option value="${s.video_id}">${s.video_id} — ${escapeHtml(s.filename)} (${s.class_name || 'Normal/Surveillance'})</option>
+    if (select && liveState.availableSources.length > 0) {
+      select.innerHTML = liveState.availableSources
+        .slice(0, 100)
+        .map((s) => `
+          <option value="${s.absolute_path}">${escapeHtml(s.filename)} — [${s.category}] (${s.size_mb} MB)</option>
         `)
         .join('');
     }
   } catch (e) {
-    console.warn('Failed to load sample videos for demo selector:', e);
+    console.warn('Failed to load available surveillance sources:', e);
   }
 }
 
@@ -420,6 +541,9 @@ async function loadCamerasData() {
     if (kpiOnline) kpiOnline.textContent = liveState.onlineCameras;
     if (kpiOffline) kpiOffline.textContent = liveState.offlineCameras;
 
+    // Update demo control panel telemetry
+    updateDemoTelemetryStrip();
+
     if (container) {
       updateCamerasGrid(container, liveState.cameras, previousCameras);
     }
@@ -434,10 +558,26 @@ async function loadCamerasData() {
   }
 }
 
+function updateDemoTelemetryStrip() {
+  const simCams = liveState.cameras.filter((c) => c.is_demo);
+  const playingCams = simCams.filter((c) => c.status === 'connected' && !c.is_paused);
+  const pausedCams = simCams.filter((c) => c.status === 'connected' && c.is_paused);
+  const stoppedCams = simCams.filter((c) => c.status !== 'connected');
+
+  const elTotal = document.getElementById('demo-stat-total');
+  const elPlaying = document.getElementById('demo-stat-playing');
+  const elPaused = document.getElementById('demo-stat-paused');
+  const elStopped = document.getElementById('demo-stat-stopped');
+
+  if (elTotal) elTotal.textContent = simCams.length;
+  if (elPlaying) elPlaying.textContent = playingCams.length;
+  if (elPaused) elPaused.textContent = pausedCams.length;
+  if (elStopped) elStopped.textContent = stoppedCams.length;
+}
+
 /**
  * Smart DOM reconciliation:
- * If cards already exist, update telemetry (FPS, resolution, status badges) without
- * re-injecting <img> elements, preventing stream flicker and reconnect delays.
+ * Updates dynamic telemetry and control states without reloading <img> tags.
  */
 function updateCamerasGrid(container, cameras, previousCameras) {
   if (cameras.length === 0) {
@@ -447,8 +587,8 @@ function updateCamerasGrid(container, cameras, previousCameras) {
         <h3 style="font-size: 1.25rem; font-weight: 700; margin-bottom: 0.5rem; color: var(--text-primary);">
           No CCTV Cameras Active in Registry
         </h3>
-        <p style="color: var(--text-secondary); max-width: 520px; margin: 0 auto 1.5rem auto; font-size: 0.88rem; line-height: 1.5;">
-          Launch simulated border sector streams from the test dataset or register physical IP RTSP cameras to establish real-time surveillance monitoring.
+        <p style="color: var(--text-secondary); max-width: 540px; margin: 0 auto 1.5rem auto; font-size: 0.88rem; line-height: 1.5;">
+          Launch 4 distinct border sector surveillance streams from the dataset or register physical IP RTSP cameras to establish real-time monitoring.
         </p>
         <div style="display: flex; gap: 0.75rem; justify-content: center; flex-wrap: wrap;">
           <button class="btn-primary" id="btn-empty-quick-demo" style="display: inline-flex; align-items: center; gap: 0.4rem; padding: 0.5rem 1.25rem;">
@@ -457,7 +597,7 @@ function updateCamerasGrid(container, cameras, previousCameras) {
           </button>
           <button class="filter-btn" id="btn-empty-register" style="display: inline-flex; align-items: center; gap: 0.4rem; padding: 0.5rem 1.25rem;">
             <span>➕</span>
-            <span>Register IP Camera</span>
+            <span>Register RTSP Camera</span>
           </button>
         </div>
       </div>
@@ -470,7 +610,6 @@ function updateCamerasGrid(container, cameras, previousCameras) {
     return;
   }
 
-  // Check if camera IDs set matches current DOM cards
   const existingCardIds = new Set(
     Array.from(container.querySelectorAll('.camera-card')).map((el) => el.getAttribute('data-camera-id'))
   );
@@ -481,11 +620,10 @@ function updateCamerasGrid(container, cameras, previousCameras) {
     ![...currentCameraIds].every((id) => existingCardIds.has(id));
 
   if (needsFullRender) {
-    // Full render of grid cards
     container.innerHTML = cameras.map((cam) => renderCameraCardHtml(cam)).join('');
     attachGridCardHandlers(container, cameras);
   } else {
-    // Incremental update of dynamic telemetry (status, fps, resolution, timestamps)
+    // Incremental update of dynamic telemetry
     cameras.forEach((cam) => {
       const card = container.querySelector(`.camera-card[data-camera-id="${cam.camera_id}"]`);
       if (!card) return;
@@ -493,16 +631,21 @@ function updateCamerasGrid(container, cameras, previousCameras) {
       const isOnline = cam.status === 'connected';
       const isConnecting = cam.status === 'connecting';
       const isError = cam.status === 'error';
+      const isPaused = Boolean(cam.is_paused);
 
-      // Update card border class
       card.className = `camera-card ${isOnline ? 'online' : isError ? 'error' : ''}`;
 
       // Update Live Indicator
       const liveBadge = card.querySelector('.live-indicator');
       if (liveBadge) {
         if (isOnline) {
-          liveBadge.className = `live-indicator ${cam.is_demo ? 'demo' : 'live'}`;
-          liveBadge.innerHTML = `<span class="live-dot"></span><span>${cam.is_demo ? 'SIMULATED LIVE' : 'LIVE'}</span>`;
+          if (isPaused) {
+            liveBadge.className = 'live-indicator offline';
+            liveBadge.innerHTML = `<span>⏸️ PAUSED</span>`;
+          } else {
+            liveBadge.className = `live-indicator ${cam.is_demo ? 'demo' : 'live'}`;
+            liveBadge.innerHTML = `<span class="live-dot"></span><span>${cam.is_demo ? 'SIMULATED LIVE' : 'LIVE'}</span>`;
+          }
         } else if (isConnecting) {
           liveBadge.className = 'live-indicator connecting';
           liveBadge.innerHTML = `<span>⏳ CONNECTING...</span>`;
@@ -511,39 +654,57 @@ function updateCamerasGrid(container, cameras, previousCameras) {
           liveBadge.innerHTML = `<span>⚠️ STREAM ERROR</span>`;
         } else {
           liveBadge.className = 'live-indicator offline';
-          liveBadge.innerHTML = `<span>⏹️ OFFLINE</span>`;
+          liveBadge.innerHTML = `<span>⏹️ STANDBY</span>`;
         }
       }
 
       // Update FPS & Resolution in top HUD
       const fpsEl = card.querySelector('.card-fps-val');
       const resEl = card.querySelector('.card-res-val');
-      if (fpsEl && cam.fps) fpsEl.textContent = `${cam.fps} fps`;
+      if (fpsEl && cam.fps !== undefined) fpsEl.textContent = `${cam.fps} fps`;
       if (resEl && cam.resolution) resEl.textContent = cam.resolution;
 
-      // Update Pause / Resume button if demo camera
+      // Update Frame position
+      const frameEl = card.querySelector('.card-frame-val');
+      if (frameEl && cam.current_frame_pos) {
+        frameEl.textContent = cam.total_frames
+          ? `Frame ${cam.current_frame_pos} / ${cam.total_frames}`
+          : `Frame ${cam.current_frame_pos}`;
+      }
+
+      // Update Pause / Resume button icon, text, and data-is-paused attribute
       const pauseBtn = card.querySelector(`#btn-pause-${cam.camera_id}`);
       if (pauseBtn) {
-        pauseBtn.innerHTML = cam.is_paused ? '▶️ Resume' : '⏸️ Pause';
-        pauseBtn.title = cam.is_paused ? 'Resume simulated playback' : 'Pause simulated playback';
+        pauseBtn.setAttribute('data-is-paused', isPaused ? 'true' : 'false');
+        pauseBtn.innerHTML = isPaused ? '▶️ Resume' : '⏸️ Pause';
+        pauseBtn.title = isPaused ? 'Resume simulated playback' : 'Pause simulated playback';
       }
+
+      // Update active playback speed pill
+      const speedPills = card.querySelectorAll('.speed-pill');
+      speedPills.forEach((p) => {
+        const sp = parseFloat(p.getAttribute('data-speed'));
+        if (Math.abs(sp - (cam.playback_speed || 1.0)) < 0.05) {
+          p.classList.add('active');
+        } else {
+          p.classList.remove('active');
+        }
+      });
 
       // If camera went offline and stage was showing an image, switch stage to placeholder
       const stage = card.querySelector('.camera-video-stage');
       const hasImage = stage && stage.querySelector('img.camera-feed');
       if (isOnline && !hasImage) {
-        // Needs image stage
         stage.innerHTML = renderStageContent(cam);
         attachStageHandlers(card, cam);
       } else if (!isOnline && hasImage) {
-        // Needs offline placeholder
         stage.innerHTML = renderStageContent(cam);
         attachStageHandlers(card, cam);
       }
     });
   }
 
-  // Also update fullscreen view if currently open
+  // Update fullscreen view if open
   if (liveState.fullscreenCameraId) {
     const fsCam = cameras.find((c) => c.camera_id === liveState.fullscreenCameraId);
     if (fsCam) {
@@ -558,6 +719,8 @@ function updateCamerasGrid(container, cameras, previousCameras) {
 function renderCameraCardHtml(cam) {
   const isOnline = cam.status === 'connected';
   const isError = cam.status === 'error';
+  const isPaused = Boolean(cam.is_paused);
+  const speed = cam.playback_speed || 1.0;
 
   return `
     <div class="camera-card ${isOnline ? 'online' : isError ? 'error' : ''}" data-camera-id="${cam.camera_id}">
@@ -567,40 +730,80 @@ function renderCameraCardHtml(cam) {
       </div>
 
       <!-- Card Footer / Controls -->
-      <div style="padding: 0.85rem 1rem; display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; background: var(--bg-surface); border-top: 1px solid var(--border-subtle); flex-wrap: wrap;">
-        <div>
-          <div style="font-size: 0.78rem; color: var(--text-secondary); display: flex; align-items: center; gap: 0.4rem;">
+      <div style="padding: 0.85rem 1rem; display: flex; flex-direction: column; gap: 0.65rem; background: var(--bg-surface); border-top: 1px solid var(--border-subtle);">
+        <!-- Top Info Row -->
+        <div style="display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; flex-wrap: wrap;">
+          <div style="font-size: 0.78rem; color: var(--text-secondary); display: flex; align-items: center; gap: 0.35rem;">
             <span>📍</span>
-            <span style="font-weight: 500;">${escapeHtml(cam.location_description || 'Border Surveillance Zone')}</span>
+            <span style="font-weight: 600; color: var(--text-primary);">${escapeHtml(cam.location_description || 'Border Surveillance Zone')}</span>
           </div>
-          <div class="mono" style="font-size: 0.7rem; color: var(--text-muted); margin-top: 0.2rem;">
-            RTSP: ${escapeHtml(cam.rtsp_url)}
+
+          <div style="display: flex; align-items: center; gap: 0.6rem;">
+            <span class="mono card-frame-val" style="font-size: 0.72rem; color: var(--text-muted);">
+              ${cam.current_frame_pos ? (cam.total_frames ? `Frame ${cam.current_frame_pos} / ${cam.total_frames}` : `Frame ${cam.current_frame_pos}`) : ''}
+            </span>
+            <span class="status-pill ${isOnline ? (isPaused ? 'warning' : 'connected') : 'disconnected'}" style="font-size: 0.68rem; padding: 0.15rem 0.5rem;">
+              ${isOnline ? (isPaused ? 'PAUSED' : 'STREAMING') : 'STANDBY'}
+            </span>
           </div>
         </div>
 
-        <div style="display: flex; align-items: center; gap: 0.4rem;">
+        <!-- Middle Source Row for Simulated Feeds -->
+        ${
+          cam.is_demo
+            ? `<div style="display: flex; align-items: center; justify-content: space-between; background: var(--bg-base); padding: 0.35rem 0.6rem; border-radius: var(--radius-sm); border: 1px solid var(--border-subtle); font-size: 0.72rem;">
+                 <div style="display: flex; align-items: center; gap: 0.4rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
+                   <span style="color: var(--text-muted);">SOURCE:</span>
+                   <span class="mono" style="color: var(--color-cyan); font-weight: 600;">${escapeHtml(cam.video_filename || cam.rtsp_url)}</span>
+                 </div>
+                 <button class="filter-btn btn-change-source" data-camera-id="${cam.camera_id}" style="padding: 0.15rem 0.45rem; font-size: 0.68rem;" title="Change video source">
+                   🔄 Switch
+                 </button>
+               </div>`
+            : `<div class="mono" style="font-size: 0.7rem; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
+                 RTSP: ${escapeHtml(cam.rtsp_url)}
+               </div>`
+        }
+
+        <!-- Bottom Controls Strip -->
+        <div style="display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; flex-wrap: wrap; margin-top: 0.2rem;">
+          <!-- Speed Selector for Simulated Feeds -->
           ${
             cam.is_demo && isOnline
-              ? `<button id="btn-pause-${cam.camera_id}" class="filter-btn" style="padding: 0.35rem 0.65rem; font-size: 0.75rem;" title="${cam.is_paused ? 'Resume playback' : 'Pause playback'}">
-                   ${cam.is_paused ? '▶️ Resume' : '⏸️ Pause'}
-                 </button>`
-              : ''
+              ? `<div class="speed-pill-group" data-camera-id="${cam.camera_id}">
+                   <button class="speed-pill ${Math.abs(speed - 0.5) < 0.05 ? 'active' : ''}" data-speed="0.5" title="0.5x Slow Motion">0.5x</button>
+                   <button class="speed-pill ${Math.abs(speed - 1.0) < 0.05 ? 'active' : ''}" data-speed="1.0" title="1.0x Normal Speed">1x</button>
+                   <button class="speed-pill ${Math.abs(speed - 1.5) < 0.05 ? 'active' : ''}" data-speed="1.5" title="1.5x Fast Speed">1.5x</button>
+                   <button class="speed-pill ${Math.abs(speed - 2.0) < 0.05 ? 'active' : ''}" data-speed="2.0" title="2.0x Double Speed">2x</button>
+                 </div>`
+              : '<div></div>'
           }
-          ${
-            isOnline
-              ? `<button id="btn-disconnect-${cam.camera_id}" class="filter-btn" style="color: var(--color-danger); border-color: rgba(239, 68, 68, 0.4); padding: 0.35rem 0.65rem; font-size: 0.75rem;" title="Disconnect stream">
-                   ⏹️ Stop
-                 </button>`
-              : `<button id="btn-connect-${cam.camera_id}" class="btn-primary" style="padding: 0.35rem 0.75rem; font-size: 0.75rem;" title="Start / Connect stream">
-                   ▶️ Connect
-                 </button>`
-          }
-          <button id="btn-edit-${cam.camera_id}" class="filter-btn" style="padding: 0.35rem 0.6rem; font-size: 0.75rem;" title="Edit camera configuration">
-            ✏️
-          </button>
-          <button id="btn-delete-${cam.camera_id}" class="filter-btn" style="padding: 0.35rem 0.55rem; color: var(--text-muted); font-size: 0.75rem;" title="Delete camera">
-            🗑️
-          </button>
+
+          <!-- Playback & Management Controls -->
+          <div style="display: flex; align-items: center; gap: 0.35rem;">
+            ${
+              cam.is_demo && isOnline
+                ? `<button id="btn-pause-${cam.camera_id}" class="filter-btn btn-pause-toggle" data-camera-id="${cam.camera_id}" data-is-paused="${isPaused ? 'true' : 'false'}" style="padding: 0.35rem 0.65rem; font-size: 0.75rem;" title="${isPaused ? 'Resume playback' : 'Pause playback'}">
+                     ${isPaused ? '▶️ Resume' : '⏸️ Pause'}
+                   </button>`
+                : ''
+            }
+            ${
+              isOnline
+                ? `<button id="btn-disconnect-${cam.camera_id}" class="filter-btn btn-disconnect" data-camera-id="${cam.camera_id}" style="color: var(--color-danger); border-color: rgba(239, 68, 68, 0.4); padding: 0.35rem 0.65rem; font-size: 0.75rem;" title="Disconnect stream">
+                     ⏹️ Stop
+                   </button>`
+                : `<button id="btn-connect-${cam.camera_id}" class="btn-primary btn-connect" data-camera-id="${cam.camera_id}" style="padding: 0.35rem 0.75rem; font-size: 0.75rem;" title="Start / Connect stream">
+                     ▶️ Connect
+                   </button>`
+            }
+            <button id="btn-edit-${cam.camera_id}" class="filter-btn btn-edit" data-camera-id="${cam.camera_id}" style="padding: 0.35rem 0.6rem; font-size: 0.75rem;" title="Edit camera metadata">
+              ✏️
+            </button>
+            <button id="btn-delete-${cam.camera_id}" class="filter-btn btn-delete" data-camera-id="${cam.camera_id}" style="padding: 0.35rem 0.55rem; color: var(--text-muted); font-size: 0.75rem;" title="Delete camera">
+              🗑️
+            </button>
+          </div>
         </div>
       </div>
     </div>
@@ -611,9 +814,12 @@ function renderStageContent(cam) {
   const isOnline = cam.status === 'connected';
   const isConnecting = cam.status === 'connecting';
   const isError = cam.status === 'error';
+  const isPaused = Boolean(cam.is_paused);
 
   const liveBadgeClass = isOnline
-    ? cam.is_demo
+    ? isPaused
+      ? 'live-indicator offline'
+      : cam.is_demo
       ? 'live-indicator demo'
       : 'live-indicator live'
     : isConnecting
@@ -623,16 +829,18 @@ function renderStageContent(cam) {
     : 'live-indicator offline';
 
   const liveBadgeText = isOnline
-    ? cam.is_demo
+    ? isPaused
+      ? 'PAUSED'
+      : cam.is_demo
       ? 'SIMULATED LIVE'
       : 'LIVE'
     : isConnecting
     ? 'CONNECTING...'
     : isError
     ? 'STREAM ERROR'
-    : 'OFFLINE';
+    : 'STANDBY';
 
-  const fpsText = cam.fps ? `${cam.fps} fps` : '-- fps';
+  const fpsText = cam.fps !== undefined ? `${cam.fps} fps` : '-- fps';
   const resText = cam.resolution || '--';
 
   return `
@@ -640,7 +848,7 @@ function renderStageContent(cam) {
     <div class="camera-hud-top">
       <div style="display: flex; align-items: center; gap: 0.5rem;">
         <div class="${liveBadgeClass}">
-          <span class="live-dot"></span>
+          ${!isPaused && isOnline ? '<span class="live-dot"></span>' : ''}
           <span>${liveBadgeText}</span>
         </div>
         <div style="display: flex; flex-direction: column;">
@@ -657,7 +865,7 @@ function renderStageContent(cam) {
         <div class="mono" style="font-size: 0.7rem; color: var(--color-cyan); background: rgba(0,0,0,0.6); padding: 0.15rem 0.45rem; border-radius: var(--radius-sm); border: 1px solid rgba(255,255,255,0.15);">
           <span class="card-res-val">${resText}</span> @ <span class="card-fps-val">${fpsText}</span>
         </div>
-        <button id="btn-fs-${cam.camera_id}" class="filter-btn" style="padding: 0.2rem 0.5rem; background: rgba(0,0,0,0.6); font-size: 0.75rem; border-color: rgba(255,255,255,0.2);" title="Fullscreen view">
+        <button id="btn-fs-${cam.camera_id}" class="filter-btn btn-fullscreen" data-camera-id="${cam.camera_id}" style="padding: 0.2rem 0.5rem; background: rgba(0,0,0,0.6); font-size: 0.75rem; border-color: rgba(255,255,255,0.2);" title="Fullscreen view">
           ⛶
         </button>
       </div>
@@ -669,13 +877,13 @@ function renderStageContent(cam) {
         ? `<img src="/api/live/cameras/${cam.camera_id}/stream" class="camera-feed" alt="${escapeHtml(cam.camera_name)}" />`
         : `<div class="camera-placeholder">
              <div class="camera-placeholder-icon">${isError ? '⚠️' : isConnecting ? '⏳' : '📹'}</div>
-             <div class="camera-placeholder-title">${isError ? 'Stream Connection Error' : isConnecting ? 'Establishing Connection...' : 'Camera Feed Offline'}</div>
+             <div class="camera-placeholder-title">${isError ? 'Stream Connection Error' : isConnecting ? 'Establishing Connection...' : 'Camera Standby'}</div>
              <div class="camera-placeholder-msg">
-               ${escapeHtml(cam.error_message || (isConnecting ? 'Opening RTSP capture handle...' : 'Click Connect below to start live stream.'))}
+               ${escapeHtml(cam.error_message || (isConnecting ? 'Opening capture handle...' : 'Click Connect below to start live stream.'))}
              </div>
              ${
                !isConnecting
-                 ? `<button id="btn-stage-connect-${cam.camera_id}" class="btn-primary" style="margin-top: 0.5rem; padding: 0.35rem 0.85rem; font-size: 0.78rem;">
+                 ? `<button class="btn-primary btn-stage-connect" data-camera-id="${cam.camera_id}" style="margin-top: 0.5rem; padding: 0.35rem 0.85rem; font-size: 0.78rem;">
                       ▶️ Connect Feed
                     </button>`
                  : ''
@@ -694,16 +902,20 @@ function attachGridCardHandlers(container, cameras) {
 
 function attachStageHandlers(card, cam) {
   const cid = cam.camera_id;
-  const fsBtn = card.querySelector(`#btn-fs-${cid}`);
-  const connectBtn = card.querySelector(`#btn-connect-${cid}`);
-  const stageConnectBtn = card.querySelector(`#btn-stage-connect-${cid}`);
-  const disconnectBtn = card.querySelector(`#btn-disconnect-${cid}`);
-  const pauseBtn = card.querySelector(`#btn-pause-${cid}`);
-  const editBtn = card.querySelector(`#btn-edit-${cid}`);
-  const deleteBtn = card.querySelector(`#btn-delete-${cid}`);
+  const fsBtn = card.querySelector(`.btn-fullscreen[data-camera-id="${cid}"]`);
+  const connectBtn = card.querySelector(`.btn-connect[data-camera-id="${cid}"]`);
+  const stageConnectBtn = card.querySelector(`.btn-stage-connect[data-camera-id="${cid}"]`);
+  const disconnectBtn = card.querySelector(`.btn-disconnect[data-camera-id="${cid}"]`);
+  const pauseBtn = card.querySelector(`.btn-pause-toggle[data-camera-id="${cid}"]`);
+  const editBtn = card.querySelector(`.btn-edit[data-camera-id="${cid}"]`);
+  const deleteBtn = card.querySelector(`.btn-delete[data-camera-id="${cid}"]`);
+  const changeSourceBtn = card.querySelector(`.btn-change-source[data-camera-id="${cid}"]`);
 
   if (fsBtn) {
-    fsBtn.addEventListener('click', () => openFullscreenModal(cam));
+    fsBtn.addEventListener('click', () => {
+      const liveCam = liveState.cameras.find((c) => c.camera_id === cid) || cam;
+      openFullscreenModal(liveCam);
+    });
   }
   if (connectBtn) {
     connectBtn.addEventListener('click', () => handleConnectCamera(cid));
@@ -714,15 +926,33 @@ function attachStageHandlers(card, cam) {
   if (disconnectBtn) {
     disconnectBtn.addEventListener('click', () => handleDisconnectCamera(cid));
   }
+
+  // FIXED PAUSE / RESUME HANDLER: Reads dynamic live state, never stale closure!
   if (pauseBtn) {
-    pauseBtn.addEventListener('click', () => handleTogglePauseCamera(cid, cam.is_paused));
+    pauseBtn.addEventListener('click', () => handleTogglePauseCamera(cid));
   }
+
   if (editBtn) {
-    editBtn.addEventListener('click', () => openCameraModal('edit', cam));
+    editBtn.addEventListener('click', () => {
+      const liveCam = liveState.cameras.find((c) => c.camera_id === cid) || cam;
+      openCameraModal('edit', liveCam);
+    });
   }
   if (deleteBtn) {
     deleteBtn.addEventListener('click', () => handleDeleteCamera(cid, cam.camera_name));
   }
+  if (changeSourceBtn) {
+    changeSourceBtn.addEventListener('click', () => openChangeSourceModal(cid));
+  }
+
+  // Speed selector handlers
+  const speedPills = card.querySelectorAll(`.speed-pill-group[data-camera-id="${cid}"] .speed-pill`);
+  speedPills.forEach((pill) => {
+    pill.addEventListener('click', () => {
+      const speed = parseFloat(pill.getAttribute('data-speed'));
+      handleChangeCameraSpeed(cid, speed);
+    });
+  });
 }
 
 /* Fullscreen Modal View Handlers */
@@ -741,7 +971,7 @@ function openFullscreenModal(cam) {
   if (title) title.textContent = cam.camera_name;
   if (meta) meta.textContent = `${cam.camera_id} • ${cam.location_description || 'Border Surveillance Sector'}`;
   if (res) res.textContent = cam.resolution || '1280x720';
-  if (fps) fps.textContent = cam.fps ? `${cam.fps} fps` : '25.0 fps';
+  if (fps) fps.textContent = cam.fps !== undefined ? `${cam.fps} fps` : '25.0 fps';
 
   if (badge && badgeText) {
     badge.className = `live-indicator ${cam.is_demo ? 'demo' : 'live'}`;
@@ -760,10 +990,109 @@ function closeFullscreenModal() {
   const img = document.getElementById('fs-camera-img');
   liveState.fullscreenCameraId = null;
   if (modal) modal.style.display = 'none';
-  if (img) img.src = ''; // Clean up stream connection
+  if (img) img.src = '';
 }
 
-/* Camera Action Handlers */
+/* FIXED Camera Pause / Resume Toggle */
+async function handleTogglePauseCamera(cameraId) {
+  try {
+    // Dynamic lookup of latest camera state
+    const cam = liveState.cameras.find((c) => c.camera_id === cameraId);
+    const isCurrentlyPaused = cam ? Boolean(cam.is_paused) : false;
+    const action = isCurrentlyPaused ? 'resume' : 'pause';
+
+    const res = await fetch(`/api/live/cameras/${cameraId}/${action}`, { method: 'POST' });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.detail || `HTTP ${res.status}`);
+    }
+
+    showToast(`Camera ${cameraId}: ${action}d successfully`, 'info', 1500);
+    await loadCamerasData();
+  } catch (err) {
+    showToast(`Pause/Resume failed: ${err.message}`, 'error');
+  }
+}
+
+async function handleChangeCameraSpeed(cameraId, speed) {
+  try {
+    const res = await fetch(`/api/live/cameras/${cameraId}/speed`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ speed }),
+    });
+
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.detail || `HTTP ${res.status}`);
+    }
+
+    showToast(`Camera ${cameraId} speed set to ${speed}x`, 'success', 1500);
+    await loadCamerasData();
+  } catch (err) {
+    showToast(`Speed adjustment failed: ${err.message}`, 'error');
+  }
+}
+
+/* Global Demo Operations */
+async function handleGlobalStartAll() {
+  try {
+    showToast('Starting all simulated cameras...', 'info', 2000);
+    const res = await fetch('/api/live/demo/start-all', { method: 'POST' });
+    const data = await res.json();
+    showToast(`Started ${data.started_cameras.length} simulated cameras`, 'success');
+    await loadCamerasData();
+  } catch (err) {
+    showToast(`Start all failed: ${err.message}`, 'error');
+  }
+}
+
+async function handleGlobalPauseAll() {
+  try {
+    const res = await fetch('/api/live/demo/pause-all', { method: 'POST' });
+    const data = await res.json();
+    showToast(`Paused ${data.paused_cameras.length} simulated cameras`, 'info');
+    await loadCamerasData();
+  } catch (err) {
+    showToast(`Pause all failed: ${err.message}`, 'error');
+  }
+}
+
+async function handleGlobalResumeAll() {
+  try {
+    const res = await fetch('/api/live/demo/resume-all', { method: 'POST' });
+    const data = await res.json();
+    showToast(`Resumed ${data.resumed_cameras.length} simulated cameras`, 'success');
+    await loadCamerasData();
+  } catch (err) {
+    showToast(`Resume all failed: ${err.message}`, 'error');
+  }
+}
+
+async function handleGlobalStopAll() {
+  try {
+    const res = await fetch('/api/live/demo/stop-all', { method: 'POST' });
+    const data = await res.json();
+    showToast(`Stopped ${data.stopped_cameras.length} simulated cameras`, 'info');
+    await loadCamerasData();
+  } catch (err) {
+    showToast(`Stop all failed: ${err.message}`, 'error');
+  }
+}
+
+async function handleGlobalResetDemo() {
+  try {
+    showToast('Resetting all simulated video feeds to frame 0...', 'info', 2000);
+    const res = await fetch('/api/live/demo/reset', { method: 'POST' });
+    const data = await res.json();
+    showToast(`Reset ${data.reset_cameras.length} simulated cameras`, 'success');
+    await loadCamerasData();
+  } catch (err) {
+    showToast(`Reset demo failed: ${err.message}`, 'error');
+  }
+}
+
+/* Individual Camera Actions */
 async function handleConnectCamera(cameraId) {
   try {
     showToast(`Connecting camera '${cameraId}'...`, 'info', 2000);
@@ -798,21 +1127,6 @@ async function handleDisconnectCamera(cameraId) {
   }
 }
 
-async function handleTogglePauseCamera(cameraId, currentIsPaused) {
-  try {
-    const action = currentIsPaused ? 'resume' : 'pause';
-    const res = await fetch(`/api/live/cameras/${cameraId}/${action}`, { method: 'POST' });
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      throw new Error(err.detail || `HTTP ${res.status}`);
-    }
-    showToast(`Simulated camera ${action}d`, 'info', 1500);
-    await loadCamerasData();
-  } catch (err) {
-    showToast(`Pause/Resume failed: ${err.message}`, 'error');
-  }
-}
-
 async function handleDeleteCamera(cameraId, cameraName) {
   if (!confirm(`Are you sure you want to permanently remove camera '${cameraName}' (${cameraId})?`)) {
     return;
@@ -831,7 +1145,7 @@ async function handleDeleteCamera(cameraId, cameraName) {
   }
 }
 
-/* Quick 4-Camera Demo Setup */
+/* 4-Sector Suggested Demo Configuration */
 async function handleQuickDemoSetup() {
   const quickBtn = document.getElementById('btn-quick-demo-cameras');
   if (quickBtn) {
@@ -840,39 +1154,59 @@ async function handleQuickDemoSetup() {
   }
 
   try {
-    showToast('Configuring 4 Border Surveillance Cameras...', 'info', 2500);
+    showToast('Configuring 4 Distinct Border Surveillance Feeds...', 'info', 2500);
 
-    const demoSectors = [
-      { id: 'CAM_SECTOR_NORTH', name: 'Sector 1 — North Perimeter Tower', loc: 'North Fence Line Watchpoint' },
-      { id: 'CAM_SECTOR_EAST',  name: 'Sector 2 — East Outpost Gate',     loc: 'East Checkpoint Corridor' },
-      { id: 'CAM_SECTOR_SOUTH', name: 'Sector 3 — South Border Pass',     loc: 'South Valley Observation Post' },
-      { id: 'CAM_SECTOR_WEST',  name: 'Sector 4 — West Canyon Bunker',    loc: 'West Perimeter Tactical Bunker' },
-    ];
-
-    // Ensure sample videos loaded
-    if (liveState.sampleVideos.length === 0) {
-      await loadSampleVideos();
+    if (liveState.availableSources.length === 0) {
+      await loadAvailableSources();
     }
 
-    for (let i = 0; i < demoSectors.length; i++) {
-      const sec = demoSectors[i];
-      const vid = liveState.sampleVideos[i % liveState.sampleVideos.length];
-      const videoId = vid ? vid.video_id : null;
+    // Identify 4 distinct surveillance videos across different categories
+    const normalVid = liveState.availableSources.find((s) => s.category.includes('Normal')) || liveState.availableSources[0];
+    const arrestVid = liveState.availableSources.find((s) => s.category.includes('Arrest')) || liveState.availableSources[1];
+    const assaultVid = liveState.availableSources.find((s) => s.category.includes('Assault')) || liveState.availableSources[2];
+    const arsonVid = liveState.availableSources.find((s) => s.category.includes('Arson')) || liveState.availableSources[3];
 
+    const suggestedCameras = [
+      {
+        id: 'CAM_01',
+        name: 'North Perimeter Tower',
+        loc: 'North Border Sector',
+        path: normalVid ? normalVid.absolute_path : null,
+      },
+      {
+        id: 'CAM_02',
+        name: 'East Outpost Gate',
+        loc: 'Eastern Border Sector',
+        path: arrestVid ? arrestVid.absolute_path : null,
+      },
+      {
+        id: 'CAM_03',
+        name: 'South Surveillance Tower',
+        loc: 'Southern Border Sector',
+        path: assaultVid ? assaultVid.absolute_path : null,
+      },
+      {
+        id: 'CAM_04',
+        name: 'West Perimeter Checkpoint',
+        loc: 'Western Border Sector',
+        path: arsonVid ? arsonVid.absolute_path : null,
+      },
+    ];
+
+    for (const cam of suggestedCameras) {
       await fetch('/api/live/cameras/demo', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          camera_id: sec.id,
-          camera_name: sec.name,
-          video_id: videoId,
-          location_description: sec.loc,
+          camera_id: cam.id,
+          camera_name: cam.name,
+          video_path: cam.path,
+          location_description: cam.loc,
           auto_connect: true,
         }),
       });
     }
 
-    // Switch to 4-Cam layout
     setGridLayout('grid-4');
     const b4 = document.querySelector('#layout-switchers button[data-layout="grid-4"]');
     if (b4) {
@@ -880,15 +1214,100 @@ async function handleQuickDemoSetup() {
       b4.classList.add('active');
     }
 
-    showToast('4 Border CCTV streams launched successfully', 'success');
+    showToast('4 Border CCTV feeds active with distinct video sources', 'success');
     await loadCamerasData();
   } catch (err) {
-    showToast(`Quick demo setup failed: ${err.message}`, 'error');
+    showToast(`Setup failed: ${err.message}`, 'error');
   } finally {
     if (quickBtn) {
       quickBtn.disabled = false;
-      quickBtn.innerHTML = '<span>⚡</span><span>Quick 4-Cam Demo</span>';
+      quickBtn.innerHTML = '<span>⚡</span><span>4-Sector CCTV Setup</span>';
     }
+  }
+}
+
+/* Change Source Modal Logic */
+function openChangeSourceModal(cameraId) {
+  liveState.sourceTargetCameraId = cameraId;
+  const modal = document.getElementById('change-source-modal');
+  const title = document.getElementById('change-source-modal-title');
+  if (title) title.textContent = `🔄 Change Video Source: ${cameraId}`;
+  renderSourceSelectionList('ALL');
+  if (modal) modal.style.display = 'flex';
+}
+
+function closeChangeSourceModal() {
+  const modal = document.getElementById('change-source-modal');
+  if (modal) modal.style.display = 'none';
+  liveState.sourceTargetCameraId = null;
+}
+
+function renderSourceSelectionList(categoryFilter = 'ALL') {
+  const container = document.getElementById('source-list-container');
+  if (!container) return;
+
+  let sources = liveState.availableSources;
+  if (categoryFilter !== 'ALL') {
+    sources = sources.filter((s) => s.category.toLowerCase().includes(categoryFilter.toLowerCase()));
+  }
+
+  if (sources.length === 0) {
+    container.innerHTML = `<div style="padding: 1rem; text-align: center; color: var(--text-muted);">No videos found for category '${categoryFilter}'.</div>`;
+    return;
+  }
+
+  container.innerHTML = sources
+    .map(
+      (s) => `
+      <div style="display: flex; align-items: center; justify-content: space-between; padding: 0.45rem 0.65rem; background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); font-size: 0.78rem;">
+        <div>
+          <div style="font-weight: 600; color: var(--text-primary);">${escapeHtml(s.filename)}</div>
+          <div style="font-size: 0.68rem; color: var(--text-muted); display: flex; gap: 0.5rem; margin-top: 0.15rem;">
+            <span>${escapeHtml(s.category)}</span>
+            <span>•</span>
+            <span>${s.size_mb} MB</span>
+            <span>•</span>
+            <span>${escapeHtml(s.dataset)}</span>
+          </div>
+        </div>
+        <button class="btn-primary btn-select-source" data-path="${escapeHtml(s.absolute_path)}" style="padding: 0.25rem 0.65rem; font-size: 0.72rem;">
+          Assign
+        </button>
+      </div>
+    `
+    )
+    .join('');
+
+  container.querySelectorAll('.btn-select-source').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const selectedPath = btn.getAttribute('data-path');
+      handleApplyNewSource(selectedPath);
+    });
+  });
+}
+
+async function handleApplyNewSource(videoPath) {
+  if (!liveState.sourceTargetCameraId) return;
+  const cid = liveState.sourceTargetCameraId;
+
+  try {
+    showToast(`Switching video source for camera ${cid}...`, 'info', 1500);
+    const res = await fetch(`/api/live/cameras/${cid}/source`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ video_path: videoPath }),
+    });
+
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.detail || `HTTP ${res.status}`);
+    }
+
+    showToast(`Video source updated for ${cid}`, 'success');
+    closeChangeSourceModal();
+    await loadCamerasData();
+  } catch (err) {
+    showToast(`Source switch failed: ${err.message}`, 'error');
   }
 }
 
@@ -1036,7 +1455,7 @@ async function handleDemoCameraSubmit(e) {
 
   const cid = inputId.value.trim();
   const name = inputName.value.trim();
-  const vidId = selectVid.value;
+  const videoPath = selectVid.value;
   const loc = inputLoc.value.trim();
 
   if (!/^[a-zA-Z0-9_\-]{2,64}$/.test(cid)) {
@@ -1054,7 +1473,7 @@ async function handleDemoCameraSubmit(e) {
       body: JSON.stringify({
         camera_id: cid,
         camera_name: name,
-        video_id: vidId || null,
+        video_path: videoPath || null,
         location_description: loc || null,
         auto_connect: true,
       }),

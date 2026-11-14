@@ -52,9 +52,12 @@ from api.camera_manager import (
     camera_stream_manager,
     CameraRegisterRequest,
     CameraUpdateRequest,
+    CameraSpeedRequest,
+    CameraChangeSourceRequest,
     mask_stream_url,
     validate_camera_id,
     validate_demo_video_path,
+    get_available_surveillance_sources,
 )
 
 log = logging.getLogger(__name__)
@@ -1473,6 +1476,97 @@ def register_demo_camera(req: DemoCameraRegisterRequest):
         "message": f"Demo camera '{valid_cid}' registered and configured.",
         "camera": saved_copy,
     }
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Advanced Multi-Camera Simulation & Global Demo Controls (Stage 12.2.1)
+# ─────────────────────────────────────────────────────────────────────────────
+
+@api_router.get("/live/demo/sources")
+def list_available_surveillance_sources():
+    """List approved dataset surveillance videos available for simulated CCTV streaming."""
+    sources = get_available_surveillance_sources()
+    return {
+        "status": "success",
+        "total_sources": len(sources),
+        "sources": sources,
+    }
+
+
+@api_router.post("/live/demo/start-all")
+def start_all_demo_cameras():
+    """Start and connect all registered simulated cameras."""
+    return camera_stream_manager.start_all_simulated()
+
+
+@api_router.post("/live/demo/stop-all")
+def stop_all_demo_cameras():
+    """Safely stop and disconnect all simulated cameras."""
+    return camera_stream_manager.stop_all_simulated()
+
+
+@api_router.post("/live/demo/pause-all")
+def pause_all_demo_cameras():
+    """Pause all active simulated cameras at their current positions."""
+    return camera_stream_manager.pause_all_simulated()
+
+
+@api_router.post("/live/demo/resume-all")
+def resume_all_demo_cameras():
+    """Resume all paused simulated cameras from their previous positions."""
+    return camera_stream_manager.resume_all_simulated()
+
+
+@api_router.post("/live/demo/reset")
+def reset_demo_playback():
+    """Reset simulated cameras to frame 0 and restart demo."""
+    return camera_stream_manager.reset_demo()
+
+
+@api_router.post("/live/cameras/{camera_id}/speed")
+def change_camera_playback_speed(camera_id: str, req: CameraSpeedRequest):
+    """Adjust playback speed multiplier (0.5x, 1.0x, 1.5x, 2.0x) for camera."""
+    try:
+        valid_cid = validate_camera_id(camera_id)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    try:
+        return camera_stream_manager.set_camera_speed(valid_cid, req.speed)
+    except KeyError:
+        raise HTTPException(status_code=404, detail=f"Camera '{valid_cid}' is not actively streaming.")
+
+
+@api_router.post("/live/cameras/{camera_id}/source")
+def change_camera_video_source(camera_id: str, req: CameraChangeSourceRequest):
+    """Assign or change the video source for a simulated camera."""
+    try:
+        valid_cid = validate_camera_id(camera_id)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    resolved_path: Optional[str] = None
+    if req.video_id and not state.manifest_df.empty:
+        if req.video_id in state.manifest_df.index:
+            resolved_path = str(state.manifest_df.loc[req.video_id, "path"])
+        else:
+            raise HTTPException(status_code=404, detail=f"Video ID '{req.video_id}' not found.")
+    elif req.video_path:
+        resolved_path = req.video_path
+
+    if not resolved_path:
+        raise HTTPException(status_code=400, detail="video_path or video_id required.")
+
+    try:
+        valid_path = validate_demo_video_path(resolved_path)
+    except (ValueError, FileNotFoundError) as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    try:
+        return camera_stream_manager.change_camera_source(valid_cid, valid_path)
+    except KeyError:
+        raise HTTPException(status_code=404, detail=f"Camera '{valid_cid}' not found in registry.")
+
 
 
 
