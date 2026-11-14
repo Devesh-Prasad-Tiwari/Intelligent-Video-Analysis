@@ -38,6 +38,7 @@ let liveState = {
   chartWindowSeconds: 60,
   detailedModalCameraId: null,
   systemSummary: null,
+  showAnomalyThresholds: true,
 };
 
 export async function renderLivePage(container) {
@@ -246,9 +247,43 @@ export async function renderLivePage(container) {
           </div>
         </div>
       </div>
+
+      <!-- System-wide Adaptive Anomaly KPI Panel (Stage 12.3.3) -->
+      <div class="system-analytics-grid" id="system-anomaly-kpi-grid" style="margin-top: 0.75rem; border-top: 1px solid var(--border-subtle); padding-top: 0.75rem;">
+        <div class="system-kpi-card">
+          <span class="system-kpi-label">Normal Feeds (|Z| &lt; 2)</span>
+          <div class="system-kpi-val">
+            <span id="sys-anom-kpi-normal" style="color: #10b981;">0 feeds</span>
+          </div>
+        </div>
+        <div class="system-kpi-card">
+          <span class="system-kpi-label">Statistical Deviations (|Z| &ge; 2)</span>
+          <div class="system-kpi-val">
+            <span id="sys-anom-kpi-deviations" style="color: #06b6d4;">0 feeds</span>
+          </div>
+        </div>
+        <div class="system-kpi-card">
+          <span class="system-kpi-label">Active Sustained Deviations</span>
+          <div class="system-kpi-val">
+            <span id="sys-anom-kpi-sustained" style="color: #f59e0b;">0 active</span>
+          </div>
+        </div>
+        <div class="system-kpi-card">
+          <span class="system-kpi-label">Highest Deviation Camera</span>
+          <div class="system-kpi-val" style="font-size: 0.92rem;">
+            <span id="sys-anom-kpi-highest" style="color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">None</span>
+          </div>
+        </div>
+        <div class="system-kpi-card">
+          <span class="system-kpi-label">Active Anomaly Events</span>
+          <div class="system-kpi-val">
+            <span id="sys-anom-kpi-events" style="color: #f97316;">0 unack</span>
+          </div>
+        </div>
+      </div>
     </section>
 
-    <!-- Temporal Activity Analysis Chart (Stage 12.3.2) -->
+    <!-- Temporal Activity Analysis Chart (Stage 12.3.2 & Stage 12.3.3) -->
     <section class="demo-control-panel" id="temporal-chart-panel" style="margin-top: 1rem; border-color: rgba(168, 85, 247, 0.25);">
       <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.75rem; margin-bottom: 0.75rem;">
         <div style="display: flex; align-items: center; gap: 0.6rem;">
@@ -258,7 +293,7 @@ export async function renderLivePage(container) {
               Temporal Motion Energy Timeline
             </div>
             <span style="font-size: 0.72rem; color: var(--text-muted);">
-              Rolling historical activity window (0–100 energy score) across active CCTV feeds.
+              Rolling activity window with adaptive baseline median & normal range band (0–100 energy score).
             </span>
           </div>
         </div>
@@ -278,6 +313,11 @@ export async function renderLivePage(container) {
             <button class="speed-pill chart-win-btn active" data-window="60" title="60-second window">60s</button>
           </div>
 
+          <label style="font-size: 0.72rem; color: var(--text-muted); display: inline-flex; align-items: center; gap: 0.3rem; cursor: pointer; user-select: none;">
+            <input type="checkbox" id="check-show-anomaly-thresholds" ${liveState.showAnomalyThresholds ? 'checked' : ''} style="cursor: pointer; accent-color: var(--color-cyan);">
+            <span>Thresholds</span>
+          </label>
+
           <button id="btn-chart-reset-history" class="filter-btn" style="padding: 0.25rem 0.6rem; font-size: 0.72rem; color: var(--text-muted);" title="Reset temporal activity history across all cameras">
             🔄 Reset History
           </button>
@@ -286,6 +326,42 @@ export async function renderLivePage(container) {
 
       <!-- Plotly Chart Container -->
       <div id="temporal-plotly-chart" style="width: 100%; height: 220px; border-radius: var(--radius-sm); overflow: hidden; background: #07090e; border: 1px solid var(--border-subtle);"></div>
+    </section>
+
+    <!-- Statistical Anomaly Event Management Panel (Stage 12.3.3) -->
+    <section class="demo-control-panel" id="anomaly-events-panel" style="margin-top: 1rem; border-color: rgba(245, 158, 11, 0.25);">
+      <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.75rem; margin-bottom: 0.75rem;">
+        <div style="display: flex; align-items: center; gap: 0.6rem;">
+          <span style="font-size: 1.25rem;">⚠️</span>
+          <div>
+            <div style="font-weight: 700; font-size: 0.92rem; color: var(--text-primary); display: flex; align-items: center; gap: 0.5rem;">
+              <span>Statistical Anomaly Event Management</span>
+              <span class="mono" id="anomaly-events-count-badge" style="font-size: 0.68rem; padding: 0.12rem 0.45rem; border-radius: var(--radius-sm); background: rgba(245, 158, 11, 0.15); color: #f59e0b; border: 1px solid rgba(245, 158, 11, 0.3);">
+                0 Active
+              </span>
+            </div>
+            <span style="font-size: 0.72rem; color: var(--text-muted);">
+              Sustained statistical deviations (K &ge; 3 frames, |Z| &ge; 2.0). Disclaimer: Statistical anomaly &ne; confirmed security incident.
+            </span>
+          </div>
+        </div>
+
+        <div style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
+          <button id="btn-refresh-anomaly-events" class="filter-btn" style="padding: 0.25rem 0.6rem; font-size: 0.72rem;" title="Refresh event list">
+            🔄 Refresh Events
+          </button>
+          <button id="btn-reset-simulated-baselines" class="filter-btn" style="padding: 0.25rem 0.6rem; font-size: 0.72rem; color: var(--color-cyan); border-color: rgba(6, 182, 212, 0.4);" title="Reset adaptive baseline learning for all simulated cameras">
+            🔄 Reset Simulated Baselines
+          </button>
+        </div>
+      </div>
+
+      <!-- Events List Container -->
+      <div id="anomaly-events-list-container" class="anomaly-events-list">
+        <div class="empty-events" style="padding: 1.25rem; text-align: center; color: var(--text-muted); font-size: 0.78rem; border: 1px dashed var(--border-subtle); border-radius: var(--radius-sm);">
+          🛡️ No statistical anomalies detected. All feeds within baseline parameters.
+        </div>
+      </div>
     </section>
 
     <!-- Surveillance Grid Section -->
@@ -591,13 +667,36 @@ export async function renderLivePage(container) {
             </div>
           </div>
 
+          <!-- Baseline & Anomaly Engine Telemetry (Stage 12.3.3) -->
+          <div style="background: var(--bg-base); padding: 0.65rem 0.85rem; border-radius: var(--radius-sm); border: 1px solid var(--border-subtle);">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.35rem; flex-wrap: wrap; gap: 0.35rem;">
+              <div style="font-size: 0.75rem; font-weight: 600; color: var(--text-secondary);">Adaptive Baseline Learning & Robust Z-Score</div>
+              <div style="display: flex; align-items: center; gap: 0.4rem;">
+                <span id="modal-baseline-status" class="baseline-status-badge baseline-init">INIT</span>
+                <span id="modal-anomaly-pill" class="anomaly-pill anomaly-normal">NORMAL</span>
+              </div>
+            </div>
+            <div style="display: grid; grid-template-columns: repeat(5, 1fr); gap: 0.5rem; text-align: center;" class="mono">
+              <div><div style="font-size: 0.65rem; color: var(--text-muted);">Median Base</div><div id="modal-base-median" style="font-weight: 600; color: var(--color-cyan);">0.0</div></div>
+              <div><div style="font-size: 0.65rem; color: var(--text-muted);">MAD</div><div id="modal-base-mad" style="font-weight: 600;">0.0</div></div>
+              <div><div style="font-size: 0.65rem; color: var(--text-muted);">Normal Range</div><div id="modal-base-range" style="font-weight: 600; font-size: 0.68rem;">[0.0, 0.0]</div></div>
+              <div><div style="font-size: 0.65rem; color: var(--text-muted);">Robust Z</div><div id="modal-base-zscore" style="font-weight: 700; color: #10b981;">0.00</div></div>
+              <div><div style="font-size: 0.65rem; color: var(--text-muted);">Confidence</div><div id="modal-base-conf" style="font-weight: 600;">0%</div></div>
+            </div>
+          </div>
+
           <!-- Mini Plotly Chart in Modal -->
           <div id="modal-camera-chart" style="width: 100%; height: 180px; border-radius: var(--radius-sm); overflow: hidden; background: #07090e; border: 1px solid var(--border-subtle);"></div>
 
-          <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 0.3rem;">
-            <button id="btn-modal-reset-history" class="filter-btn" style="color: var(--color-danger); border-color: rgba(239,68,68,0.4); font-size: 0.72rem;" title="Reset rolling activity history for this camera">
-              🔄 Reset History for this Camera
-            </button>
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 0.3rem; flex-wrap: wrap; gap: 0.5rem;">
+            <div style="display: flex; gap: 0.5rem; align-items: center;">
+              <button id="btn-modal-reset-history" class="filter-btn" style="color: var(--color-danger); border-color: rgba(239,68,68,0.4); font-size: 0.72rem;" title="Reset rolling activity history for this camera">
+                🔄 Reset History
+              </button>
+              <button id="btn-modal-reset-baseline" class="filter-btn" style="color: var(--color-cyan); border-color: rgba(6, 182, 212, 0.4); font-size: 0.72rem;" title="Reset adaptive baseline learning for this camera">
+                🔄 Reset Baseline
+              </button>
+            </div>
             <button id="btn-close-camera-modal-bottom" class="btn-primary" style="padding: 0.35rem 1rem; font-size: 0.78rem;">
               Close
             </button>
@@ -767,10 +866,32 @@ function setupLivePageEvents(container) {
     resetChartBtn.addEventListener('click', handleResetAllHistory);
   }
 
+  const checkThresholds = container.querySelector('#check-show-anomaly-thresholds');
+  if (checkThresholds) {
+    checkThresholds.addEventListener('change', (e) => {
+      liveState.showAnomalyThresholds = e.target.checked;
+      updateTemporalChart();
+    });
+  }
+
+  const refreshEventsBtn = container.querySelector('#btn-refresh-anomaly-events');
+  if (refreshEventsBtn) {
+    refreshEventsBtn.addEventListener('click', async () => {
+      await loadAnomalyEvents();
+      showToast('Anomaly events refreshed', 'info', 1500);
+    });
+  }
+
+  const resetBaselinesBtn = container.querySelector('#btn-reset-simulated-baselines');
+  if (resetBaselinesBtn) {
+    resetBaselinesBtn.addEventListener('click', handleResetAllBaselines);
+  }
+
   const closeCamModalBtn = container.querySelector('#btn-close-camera-analytics-modal');
   const closeCamModalBottom = container.querySelector('#btn-close-camera-modal-bottom');
   const camModalBackdrop = container.querySelector('#camera-analytics-modal');
   const modalResetBtn = container.querySelector('#btn-modal-reset-history');
+  const modalResetBaseBtn = container.querySelector('#btn-modal-reset-baseline');
 
   if (closeCamModalBtn) closeCamModalBtn.addEventListener('click', closeCameraAnalyticsModal);
   if (closeCamModalBottom) closeCamModalBottom.addEventListener('click', closeCameraAnalyticsModal);
@@ -781,6 +902,9 @@ function setupLivePageEvents(container) {
   }
   if (modalResetBtn) {
     modalResetBtn.addEventListener('click', () => handleResetCameraHistory(liveState.detailedModalCameraId));
+  }
+  if (modalResetBaseBtn) {
+    modalResetBaseBtn.addEventListener('click', () => handleResetCameraBaseline(liveState.detailedModalCameraId));
   }
 
   window.addEventListener('keydown', handleGlobalKeyDown);
@@ -1211,6 +1335,18 @@ function renderCameraCardHtml(cam) {
               <span id="motion-trend-${cam.camera_id}" class="trend-badge trend-stable" title="Activity Trend">→ STABLE</span>
               <span style="color: var(--border-subtle);">|</span>
               <span id="motion-duration-${cam.camera_id}" style="color: var(--text-secondary);" title="Continuous Movement Duration">0.0s</span>
+            </div>
+          </div>
+
+          <!-- Anomaly & Baseline Telemetry Row (Stage 12.3.3) -->
+          <div class="camera-footer-row-anomaly" id="anomaly-row-${cam.camera_id}" style="display: flex; align-items: center; justify-content: space-between; gap: 0.35rem; font-size: 0.65rem; font-family: var(--font-mono); margin-top: 0.2rem; padding-top: 0.2rem; border-top: 1px dashed rgba(255, 255, 255, 0.08);">
+            <div style="display: flex; align-items: center; gap: 0.3rem;">
+              <span class="baseline-status-badge baseline-init" id="motion-baseline-status-${cam.camera_id}" title="Adaptive Baseline Status">INIT</span>
+              <span style="color: var(--text-muted);" id="motion-baseline-val-${cam.camera_id}">Base: --</span>
+            </div>
+            <div style="display: flex; align-items: center; gap: 0.3rem;">
+              <span style="color: var(--text-secondary);" id="motion-zscore-${cam.camera_id}">Z: 0.00</span>
+              <span class="anomaly-pill anomaly-normal" id="motion-anomaly-badge-${cam.camera_id}">NORMAL</span>
             </div>
           </div>
         </div>
@@ -2039,6 +2175,37 @@ async function loadAnalyticsData() {
       }
     } catch (_) {}
 
+    // System-wide Adaptive Anomaly KPI Summary (Stage 12.3.3)
+    try {
+      const anomRes = await fetch('/api/live/analytics/anomalies/summary');
+      if (anomRes.ok) {
+        const anomData = await anomRes.json();
+        const elNorm = document.getElementById('sys-anom-kpi-normal');
+        const elDev = document.getElementById('sys-anom-kpi-deviations');
+        const elSust = document.getElementById('sys-anom-kpi-sustained');
+        const elHigh = document.getElementById('sys-anom-kpi-highest');
+        const elEvts = document.getElementById('sys-anom-kpi-events');
+
+        if (elNorm) elNorm.textContent = `${anomData.normal_cameras_count ?? anomData.normal_feeds_count ?? 0} feeds`;
+        if (elDev) elDev.textContent = `${anomData.deviating_cameras_count ?? anomData.statistical_deviations_count ?? 0} feeds`;
+        if (elSust) elSust.textContent = `${anomData.sustained_deviations_count ?? anomData.active_sustained_deviations_count ?? 0} active`;
+        if (elHigh) {
+          const hCam = anomData.highest_deviation_camera;
+          if (hCam && hCam.camera_id) {
+            const zVal = Number(hCam.robust_z_score || 0);
+            const sign = zVal > 0 ? '+' : '';
+            elHigh.textContent = `${hCam.camera_id} (Z: ${sign}${zVal.toFixed(1)})`;
+          } else {
+            elHigh.textContent = 'None';
+          }
+        }
+        if (elEvts) elEvts.textContent = `${anomData.active_anomaly_events_count ?? anomData.active_events_count ?? 0} unack`;
+      }
+    } catch (_) {}
+
+    // Load Anomaly Events List (Stage 12.3.3)
+    await loadAnomalyEvents();
+
     // Update per-camera cards
     if (status.is_running && liveState.cameras.length > 0) {
       for (const cam of liveState.cameras) {
@@ -2100,6 +2267,11 @@ function updateCameraCardMotionUI(cid, stats) {
   const trendEl = document.getElementById(`motion-trend-${cid}`);
   const durationEl = document.getElementById(`motion-duration-${cid}`);
 
+  const baseStatusEl = document.getElementById(`motion-baseline-status-${cid}`);
+  const baseValEl = document.getElementById(`motion-baseline-val-${cid}`);
+  const zscoreEl = document.getElementById(`motion-zscore-${cid}`);
+  const anomBadgeEl = document.getElementById(`motion-anomaly-badge-${cid}`);
+
   if (pctEl) pctEl.textContent = `Motion: ${stats.motion_percentage}%`;
   if (cntEl) cntEl.textContent = `(${stats.motion_contour_count} reg)`;
   if (fpsEl) fpsEl.textContent = `@ ${stats.analysis_fps} fps`;
@@ -2150,6 +2322,54 @@ function updateCameraCardMotionUI(cid, stats) {
     durationEl.title = `Continuous Movement: ${dur.toFixed(1)}s`;
   }
 
+  // Adaptive Baseline & Anomaly badges (Stage 12.3.3)
+  const baseline = stats.baseline || {};
+  const anomaly = stats.anomaly || {};
+
+  if (baseStatusEl) {
+    const bStatus = baseline.status || baseline.learning_status || 'INITIALIZING';
+    const bStatusMap = {
+      INITIALIZING: { text: 'INIT', cls: 'baseline-init' },
+      LEARNING: { text: 'LEARN', cls: 'baseline-learn' },
+      READY: { text: 'READY', cls: 'baseline-ready' },
+      PAUSED: { text: 'PAUSED', cls: 'baseline-paused' },
+      INSUFFICIENT_DATA: { text: 'DATA', cls: 'baseline-init' },
+    };
+    const bInfo = bStatusMap[bStatus] || bStatusMap.INITIALIZING;
+    const sCount = baseline.samples_count ?? baseline.observations ?? 0;
+    baseStatusEl.textContent = bInfo.text;
+    baseStatusEl.className = `baseline-status-badge ${bInfo.cls}`;
+    baseStatusEl.title = `Adaptive Baseline Status: ${bStatus} (${sCount} samples, ${((baseline.confidence || 0) * 100).toFixed(0)}% conf)`;
+  }
+
+  if (baseValEl) {
+    const median = Number(baseline.baseline_median ?? baseline.median_energy ?? 0);
+    const mad = Number(baseline.baseline_mad ?? baseline.mad ?? 0);
+    baseValEl.textContent = `Base: ${median.toFixed(1)}`;
+    baseValEl.title = `Median Baseline: ${median.toFixed(1)} (MAD: ${mad.toFixed(1)})`;
+  }
+
+  if (zscoreEl) {
+    const z = Number(anomaly.robust_z_score || 0);
+    const sign = z > 0 ? '+' : '';
+    zscoreEl.textContent = `Z: ${sign}${z.toFixed(1)}`;
+    zscoreEl.title = `Robust Z-Score: ${sign}${z.toFixed(2)}`;
+  }
+
+  if (anomBadgeEl) {
+    const anomLevel = anomaly.anomaly_level || 'NORMAL';
+    const anomMap = {
+      NORMAL: { text: 'NORMAL', cls: 'anomaly-normal' },
+      LOW_DEVIATION: { text: 'LOW DEV', cls: 'anomaly-low' },
+      MODERATE_DEVIATION: { text: 'MOD DEV', cls: 'anomaly-moderate' },
+      HIGH_DEVIATION: { text: 'HIGH DEV', cls: 'anomaly-high' },
+    };
+    const aInfo = anomMap[anomLevel] || anomMap.NORMAL;
+    anomBadgeEl.textContent = aInfo.text;
+    anomBadgeEl.className = `anomaly-pill ${aInfo.cls}`;
+    anomBadgeEl.title = `Anomaly Level: ${anomLevel} (State: ${anomaly.temporal_state || 'NORMAL'})`;
+  }
+
   if (badge) {
     const textEl = badge.querySelector('.motion-text');
     if (stats.status === 'ERROR') {
@@ -2183,6 +2403,11 @@ function resetCameraCardMotionUI(cid) {
   const trendEl = document.getElementById(`motion-trend-${cid}`);
   const durationEl = document.getElementById(`motion-duration-${cid}`);
 
+  const baseStatusEl = document.getElementById(`motion-baseline-status-${cid}`);
+  const baseValEl = document.getElementById(`motion-baseline-val-${cid}`);
+  const zscoreEl = document.getElementById(`motion-zscore-${cid}`);
+  const anomBadgeEl = document.getElementById(`motion-anomaly-badge-${cid}`);
+
   if (pctEl) pctEl.textContent = 'Motion: 0.0%';
   if (cntEl) cntEl.textContent = '(0 reg)';
   if (fpsEl) fpsEl.textContent = '@ 0.0 fps';
@@ -2206,6 +2431,22 @@ function resetCameraCardMotionUI(cid) {
   }
   if (durationEl) {
     durationEl.textContent = '0.0s';
+  }
+
+  if (baseStatusEl) {
+    baseStatusEl.textContent = 'INIT';
+    baseStatusEl.className = 'baseline-status-badge baseline-init';
+    baseStatusEl.title = 'Adaptive Baseline Status: INITIALIZING';
+  }
+  if (baseValEl) {
+    baseValEl.textContent = 'Base: --';
+  }
+  if (zscoreEl) {
+    zscoreEl.textContent = 'Z: 0.00';
+  }
+  if (anomBadgeEl) {
+    anomBadgeEl.textContent = 'NORMAL';
+    anomBadgeEl.className = 'anomaly-pill anomaly-normal';
   }
 
   if (badge) {
@@ -2305,6 +2546,89 @@ async function updateTemporalChart() {
     } catch (_) {}
   }
 
+  // Stage 12.3.3: Baseline Threshold Band & Anomaly Markers
+  if (targetCameras.length === 1 && liveState.showAnomalyThresholds) {
+    const singleCam = targetCameras[0];
+    try {
+      const bRes = await fetch(`/api/live/cameras/${singleCam.camera_id}/baseline`);
+      if (bRes.ok) {
+        const bData = await bRes.json();
+        const median = Number(bData.baseline_median || 0);
+        const rng = bData.normal_activity_range || [0, 0];
+        const low = Number(rng[0] || 0);
+        const high = Number(rng[1] || 0);
+
+        if (traces.length > 0 && traces[0].x && traces[0].x.length > 0) {
+          const xTimes = traces[0].x;
+          traces.unshift({
+            x: xTimes,
+            y: xTimes.map(() => high),
+            type: 'scatter',
+            mode: 'lines',
+            line: { color: 'rgba(16, 185, 129, 0.25)', width: 1, dash: 'dot' },
+            name: 'Normal Range (Upper)',
+            hoverinfo: 'none',
+            showlegend: false,
+          });
+          traces.unshift({
+            x: xTimes,
+            y: xTimes.map(() => low),
+            type: 'scatter',
+            mode: 'lines',
+            fill: 'tonexty',
+            fillcolor: 'rgba(16, 185, 129, 0.08)',
+            line: { color: 'rgba(16, 185, 129, 0.25)', width: 1, dash: 'dot' },
+            name: 'Normal Activity Band',
+            hoverinfo: 'none',
+            showlegend: true,
+          });
+          traces.push({
+            x: xTimes,
+            y: xTimes.map(() => median),
+            type: 'scatter',
+            mode: 'lines',
+            line: { color: 'rgba(6, 182, 212, 0.75)', width: 1.5, dash: 'dash' },
+            name: `Baseline Median (${median.toFixed(1)})`,
+            hoverinfo: 'name+y',
+          });
+        }
+      }
+    } catch (_) {}
+
+    try {
+      const aRes = await fetch(`/api/live/cameras/${singleCam.camera_id}/anomaly/history?window=${win}`);
+      if (aRes.ok) {
+        const aData = await aRes.json();
+        const anomHistory = aData.history || [];
+        const anomPoints = anomHistory.filter((p) => p.is_anomaly || Math.abs(p.robust_z_score) >= 2.0);
+        if (anomPoints.length > 0) {
+          const colorMap = {
+            LOW_DEVIATION: '#06b6d4',
+            MODERATE_DEVIATION: '#f59e0b',
+            HIGH_DEVIATION: '#f97316',
+          };
+          traces.push({
+            x: anomPoints.map((p) => (p.timestamp ? p.timestamp.substring(11, 19) : '')),
+            y: anomPoints.map((p) => p.current_energy),
+            type: 'scatter',
+            mode: 'markers',
+            marker: {
+              size: 8,
+              color: anomPoints.map((p) => colorMap[p.anomaly_level] || '#06b6d4'),
+              symbol: 'diamond',
+              line: { color: '#ffffff', width: 1 },
+            },
+            name: 'Deviations',
+            hovertext: anomPoints.map(
+              (p) => `${p.anomaly_level} (Z: ${p.robust_z_score > 0 ? '+' : ''}${p.robust_z_score.toFixed(2)})`
+            ),
+            hoverinfo: 'text+y+x',
+          });
+        }
+      }
+    } catch (_) {}
+  }
+
   const layout = {
     margin: { t: 20, r: 24, b: 35, l: 45 },
     paper_bgcolor: 'transparent',
@@ -2330,7 +2654,7 @@ async function updateTemporalChart() {
       showline: true,
       linecolor: 'rgba(255, 255, 255, 0.1)',
     },
-    showlegend: liveState.selectedChartCameraId === 'all' && targetCameras.length > 1,
+    showlegend: traces.length > 1,
     legend: {
       orientation: 'h',
       x: 0,
@@ -2451,6 +2775,79 @@ async function updateDetailedModalData(cid) {
     if (varMax) varMax.textContent = (summary.variability?.max_energy || 0).toFixed(1);
     if (varRange) varRange.textContent = (summary.variability?.energy_range || 0).toFixed(1);
 
+    // Baseline & Anomaly Engine Telemetry (Stage 12.3.3)
+    let baseline = summary.baseline;
+    let anomaly = summary.anomaly;
+    if (!baseline) {
+      try {
+        const bRes = await fetch(`/api/live/cameras/${cid}/baseline`);
+        if (bRes.ok) baseline = await bRes.json();
+      } catch (_) {}
+    }
+    if (!anomaly) {
+      try {
+        const aRes = await fetch(`/api/live/cameras/${cid}/anomaly`);
+        if (aRes.ok) anomaly = await aRes.json();
+      } catch (_) {}
+    }
+
+    const baseStatusEl = document.getElementById('modal-baseline-status');
+    const anomPillEl = document.getElementById('modal-anomaly-pill');
+    const baseMedEl = document.getElementById('modal-base-median');
+    const baseMadEl = document.getElementById('modal-base-mad');
+    const baseRangeEl = document.getElementById('modal-base-range');
+    const baseZEl = document.getElementById('modal-base-zscore');
+    const baseConfEl = document.getElementById('modal-base-conf');
+
+    if (baseStatusEl && baseline) {
+      const bStatus = baseline.status || 'INITIALIZING';
+      const bStatusMap = {
+        INITIALIZING: { text: 'INIT', cls: 'baseline-init' },
+        LEARNING: { text: 'LEARN', cls: 'baseline-learn' },
+        READY: { text: 'READY', cls: 'baseline-ready' },
+        PAUSED: { text: 'PAUSED', cls: 'baseline-paused' },
+        INSUFFICIENT_DATA: { text: 'DATA', cls: 'baseline-init' },
+      };
+      const bInfo = bStatusMap[bStatus] || bStatusMap.INITIALIZING;
+      baseStatusEl.textContent = bInfo.text;
+      baseStatusEl.className = `baseline-status-badge ${bInfo.cls}`;
+    }
+
+    if (anomPillEl && anomaly) {
+      const anomLevel = anomaly.anomaly_level || 'NORMAL';
+      const anomMap = {
+        NORMAL: { text: 'NORMAL', cls: 'anomaly-normal' },
+        LOW_DEVIATION: { text: 'LOW DEV', cls: 'anomaly-low' },
+        MODERATE_DEVIATION: { text: 'MOD DEV', cls: 'anomaly-moderate' },
+        HIGH_DEVIATION: { text: 'HIGH DEV', cls: 'anomaly-high' },
+      };
+      const aInfo = anomMap[anomLevel] || anomMap.NORMAL;
+      anomPillEl.textContent = aInfo.text;
+      anomPillEl.className = `anomaly-pill ${aInfo.cls}`;
+    }
+
+    if (baseMedEl && baseline) baseMedEl.textContent = Number(baseline.baseline_median ?? baseline.median_energy ?? 0).toFixed(1);
+    if (baseMadEl && baseline) baseMadEl.textContent = Number(baseline.baseline_mad ?? baseline.mad ?? 0).toFixed(1);
+    if (baseRangeEl && baseline) {
+      const rng = baseline.normal_activity_range || [baseline.normal_range_min || 0, baseline.normal_range_max || 0];
+      baseRangeEl.textContent = `[${Number(rng[0] || 0).toFixed(1)}, ${Number(rng[1] || 0).toFixed(1)}]`;
+    }
+    if (baseZEl && anomaly) {
+      const z = Number(anomaly.robust_z_score || 0);
+      const sign = z > 0 ? '+' : '';
+      baseZEl.textContent = `${sign}${z.toFixed(2)}`;
+      const zColors = {
+        NORMAL: '#10b981',
+        LOW_DEVIATION: '#06b6d4',
+        MODERATE_DEVIATION: '#f59e0b',
+        HIGH_DEVIATION: '#f97316',
+      };
+      baseZEl.style.color = zColors[anomaly.anomaly_level || 'NORMAL'] || '#10b981';
+    }
+    if (baseConfEl && baseline) {
+      baseConfEl.textContent = `${((baseline.confidence || 0) * 100).toFixed(0)}%`;
+    }
+
     // Render mini Plotly history chart
     if (window.Plotly) {
       const hRes = await fetch(`/api/live/cameras/${cid}/activity-history?window=60`);
@@ -2532,5 +2929,187 @@ async function handleResetCameraHistory(cid) {
     await loadAnalyticsData();
   } catch (err) {
     showToast(`Failed to reset history: ${err.message}`, 'error');
+  }
+}
+
+/* Stage 12.3.3: Statistical Anomaly Event Management & Baseline Resets */
+
+async function loadAnomalyEvents() {
+  try {
+    const res = await fetch('/api/live/analytics/anomalies?limit=25');
+    if (!res.ok) return;
+    const data = await res.json();
+    const events = data.events || [];
+    renderAnomalyEventsList(events);
+  } catch (err) {
+    console.debug('Failed to load anomaly events:', err);
+  }
+}
+
+function renderAnomalyEventsList(events) {
+  const container = document.getElementById('anomaly-events-list-container');
+  const countBadge = document.getElementById('anomaly-events-count-badge');
+  if (!container) return;
+
+  const activeCount = events.filter((e) => e.status === 'ACTIVE').length;
+  if (countBadge) {
+    countBadge.textContent = `${activeCount} Active`;
+    if (activeCount > 0) {
+      countBadge.style.background = 'rgba(249, 115, 22, 0.2)';
+      countBadge.style.color = '#f97316';
+      countBadge.style.borderColor = 'rgba(249, 115, 22, 0.4)';
+    } else {
+      countBadge.style.background = 'rgba(16, 185, 129, 0.15)';
+      countBadge.style.color = '#10b981';
+      countBadge.style.borderColor = 'rgba(16, 185, 129, 0.3)';
+      countBadge.textContent = '0 Active';
+    }
+  }
+
+  if (events.length === 0) {
+    container.innerHTML = `
+      <div class="empty-events" style="padding: 1.25rem; text-align: center; color: var(--text-muted); font-size: 0.78rem; border: 1px dashed var(--border-subtle); border-radius: var(--radius-sm);">
+        🛡️ No statistical anomalies detected. All feeds within baseline parameters.
+      </div>
+    `;
+    return;
+  }
+
+  const levelBadges = {
+    LOW_DEVIATION: '<span class="anomaly-pill anomaly-low">LOW DEV</span>',
+    MODERATE_DEVIATION: '<span class="anomaly-pill anomaly-moderate">MOD DEV</span>',
+    HIGH_DEVIATION: '<span class="anomaly-pill anomaly-high">HIGH DEV</span>',
+  };
+
+  const statusPills = {
+    ACTIVE: '<span class="event-status-pill event-active">● ACTIVE</span>',
+    RECOVERED: '<span class="event-status-pill event-recovered">✓ RECOVERED</span>',
+    ACKNOWLEDGED: '<span class="event-status-pill event-acknowledged">✓ ACKNOWLEDGED</span>',
+  };
+
+  const itemClass = {
+    ACTIVE: 'item-active',
+    RECOVERED: 'item-recovered',
+    ACKNOWLEDGED: 'item-acknowledged',
+  };
+
+  let html = '';
+  events.forEach((ev) => {
+    const timeStr = ev.start_time ? ev.start_time.substring(11, 19) : '--:--:--';
+    const lvlBadge = levelBadges[ev.anomaly_level] || '<span class="anomaly-pill anomaly-normal">NORMAL</span>';
+    const stPill = statusPills[ev.status] || `<span class="event-status-pill">${escapeHtml(ev.status)}</span>`;
+    const zSign = ev.peak_z_score > 0 ? '+' : '';
+
+    const ackButtonHtml = ev.status !== 'ACKNOWLEDGED'
+      ? `<button class="filter-btn btn-ack-event" data-event-id="${escapeHtml(ev.event_id)}" style="padding: 0.15rem 0.55rem; font-size: 0.68rem; color: #10b981; border-color: rgba(16, 185, 129, 0.4);" title="Acknowledge this statistical deviation">
+           ✓ Acknowledge
+         </button>`
+      : `<span style="font-size: 0.68rem; color: var(--text-muted);">Acknowledged</span>`;
+
+    html += `
+      <div class="anomaly-event-item ${itemClass[ev.status] || ''}" data-event-id="${escapeHtml(ev.event_id)}">
+        <div style="display: flex; align-items: center; gap: 0.6rem; min-width: 0; flex-wrap: wrap;">
+          <span class="mono" style="font-size: 0.72rem; color: var(--text-muted);">${timeStr}</span>
+          <div style="display: flex; align-items: center; gap: 0.4rem; min-width: 0;">
+            <span style="font-weight: 600; font-size: 0.82rem; color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
+              ${escapeHtml(ev.camera_name || ev.camera_id)}
+            </span>
+            <span class="mono camera-id-pill" style="font-size: 0.65rem;">${escapeHtml(ev.camera_id)}</span>
+          </div>
+          ${lvlBadge}
+          ${stPill}
+        </div>
+
+        <div style="display: flex; align-items: center; gap: 0.75rem; flex-shrink: 0; flex-wrap: wrap;" class="mono">
+          <span style="font-size: 0.7rem; color: var(--text-secondary);">
+            Peak: <strong style="color: var(--color-cyan);">${(ev.peak_energy || 0).toFixed(1)}</strong>
+            (Z: <strong style="color: #f97316;">${zSign}${(ev.peak_z_score || 0).toFixed(1)}</strong>)
+          </span>
+          <span style="font-size: 0.7rem; color: var(--text-muted);">
+            Dur: ${(ev.duration_seconds || 0).toFixed(1)}s
+          </span>
+          ${ackButtonHtml}
+        </div>
+      </div>
+    `;
+  });
+
+  container.innerHTML = html;
+
+  // Attach event handlers to acknowledge buttons
+  const ackBtns = container.querySelectorAll('.btn-ack-event');
+  ackBtns.forEach((btn) => {
+    btn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      const eventId = btn.getAttribute('data-event-id');
+      await handleAcknowledgeAnomalyEvent(eventId, btn);
+    });
+  });
+}
+
+async function handleAcknowledgeAnomalyEvent(eventId, btn) {
+  if (!eventId) return;
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = '...';
+  }
+  try {
+    const res = await fetch(`/api/live/analytics/anomalies/${eventId}/acknowledge`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ notes: 'Acknowledged via Surveillance Dashboard' }),
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    showToast(`Anomaly event ${eventId} acknowledged`, 'success');
+    await loadAnomalyEvents();
+    // Also refresh anomaly summary
+    const sumRes = await fetch('/api/live/analytics/anomalies/summary');
+    if (sumRes.ok) {
+      const sumData = await sumRes.json();
+      const elEvts = document.getElementById('sys-anom-kpi-events');
+      if (elEvts) elEvts.textContent = `${sumData.active_events_count || 0} unack`;
+    }
+  } catch (err) {
+    showToast(`Failed to acknowledge event: ${err.message}`, 'error');
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function handleResetCameraBaseline(cid) {
+  if (!cid) return;
+  const ok = window.confirm(`Reset learned motion baseline for camera '${cid}'? This will re-initialize baseline statistics and temporal deviation tracking.`);
+  if (!ok) return;
+
+  try {
+    const res = await fetch(`/api/live/cameras/${cid}/baseline/reset`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ confirm: true }),
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    showToast(`Baseline reset for camera ${cid}. Re-learning initiated.`, 'info');
+    await updateDetailedModalData(cid);
+    await loadAnalyticsData();
+  } catch (err) {
+    showToast(`Failed to reset baseline: ${err.message}`, 'error');
+  }
+}
+
+async function handleResetAllBaselines() {
+  const ok = window.confirm('Reset adaptive baselines across all simulated cameras? This will clear historical baseline statistics and re-learn normal motion.');
+  if (!ok) return;
+
+  try {
+    const res = await fetch('/api/live/analytics/baselines/reset', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ confirm: true, simulated_only: true }),
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    showToast(`Reset baselines for ${data.reset_count || 0} simulated cameras.`, 'info');
+    await loadAnalyticsData();
+  } catch (err) {
+    showToast(`Failed to reset baselines: ${err.message}`, 'error');
   }
 }

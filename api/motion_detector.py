@@ -35,6 +35,21 @@ from api.motion_energy import (
     MotionSample,
     TemporalActivityAnalyzer,
 )
+from api.motion_baseline import (
+    BaselineLearningStatus,
+    CameraBaselineTracker,
+    MotionBaselineManager,
+)
+from api.motion_anomaly import (
+    AnomalyLevel,
+    MotionAnomalyDetector,
+    MotionAnomalyManager,
+    TemporalState,
+)
+from api.anomaly_events import (
+    AnomalyEvent,
+    AnomalyEventManager,
+)
 
 log = logging.getLogger("sih26187.motion")
 
@@ -331,12 +346,18 @@ class CameraAnalyticsWorker:
         target_fps: float = 5.0,
         detector_kwargs: Optional[Dict[str, Any]] = None,
         temporal_analyzer: Optional[TemporalActivityAnalyzer] = None,
+        baseline_manager: Optional[MotionBaselineManager] = None,
+        anomaly_manager: Optional[MotionAnomalyManager] = None,
+        event_manager: Optional[AnomalyEventManager] = None,
     ):
         self.camera_id = camera_id
         self.camera_manager = camera_manager
         self.target_fps = max(1.0, min(float(target_fps), 30.0))
         self.detector = MotionDetector(**(detector_kwargs or {}))
         self.temporal_analyzer = temporal_analyzer or TemporalActivityAnalyzer(camera_id=camera_id)
+        self.baseline_manager = baseline_manager
+        self.anomaly_manager = anomaly_manager
+        self.event_manager = event_manager
 
         self._thread: Optional[threading.Thread] = None
         self._stop_event = threading.Event()
@@ -423,6 +444,12 @@ class CameraAnalyticsWorker:
         stats["state_transitions"] = summary["state_transitions"]
         stats["variability"] = summary["variability"]
 
+        # Merge Stage 12.3.3 adaptive baseline and anomaly assessments
+        if self.baseline_manager:
+            stats["baseline"] = self.baseline_manager.get_baseline(self.camera_id)
+        if self.anomaly_manager:
+            stats["anomaly"] = self.anomaly_manager.get_latest_assessment(self.camera_id)
+
         return stats
 
     def _run_loop(self) -> None:
@@ -478,6 +505,33 @@ class CameraAnalyticsWorker:
                 epoch=time.time(),
             )
 
+            # Stage 12.3.3: Adaptive Baseline Learning & Anomaly Scoring
+            if self.baseline_manager and self.anomaly_manager:
+                curr_energy = stats.get("motion_energy", 0.0)
+                is_outlier = (self.anomaly_manager.get_latest_assessment(self.camera_id).get("robust_z_score", 0.0) > 4.5)
+                baseline_data = self.baseline_manager.update_baseline(
+                    camera_id=self.camera_id,
+                    energy=curr_energy,
+                    is_paused=bool(getattr(worker, "is_paused", False)),
+                    is_outlier=is_outlier,
+                    epoch=time.time(),
+                    timestamp=stats.get("timestamp"),
+                )
+                anomaly_data = self.anomaly_manager.evaluate_anomaly(
+                    camera_id=self.camera_id,
+                    current_energy=curr_energy,
+                    baseline_stats=baseline_data,
+                    camera_name=getattr(worker, "camera_name", self.camera_id),
+                    epoch=time.time(),
+                    timestamp=stats.get("timestamp"),
+                )
+                if self.event_manager:
+                    self.event_manager.process_assessment(
+                        camera_id=self.camera_id,
+                        camera_name=getattr(worker, "camera_name", self.camera_id),
+                        assessment=anomaly_data,
+                    )
+
             self.total_frames_analyzed += 1
             self._frames_since_meas += 1
             self.last_analysis_epoch = time.time()
@@ -510,6 +564,10 @@ class MotionAnalyticsManager:
         self.workers: Dict[str, CameraAnalyticsWorker] = {}
         # Historical analyzers are retained across disconnects/stops
         self.temporal_analyzers: Dict[str, TemporalActivityAnalyzer] = {}
+        # Stage 12.3.3: Adaptive baseline, anomaly, and event managers
+        self.baseline_manager = MotionBaselineManager()
+        self.anomaly_manager = MotionAnomalyManager()
+        self.event_manager = AnomalyEventManager()
         self.is_running: bool = False
         self._lock = threading.Lock()
 
@@ -545,6 +603,9 @@ class MotionAnalyticsManager:
                         camera_manager=self.camera_manager,
                         target_fps=self.default_analysis_fps,
                         temporal_analyzer=analyzer,
+                        baseline_manager=self.baseline_manager,
+                        anomaly_manager=self.anomaly_manager,
+                        event_manager=self.event_manager,
                     )
                 self.workers[cid].start()
                 started_count += 1
@@ -638,6 +699,8 @@ class MotionAnalyticsManager:
                     "active_time_60s": sum_data["active_time_60s"],
                     "state_transitions": sum_data["state_transitions"],
                     "variability": sum_data["variability"],
+                    "baseline": self.baseline_manager.get_baseline(camera_id),
+                    "anomaly": self.anomaly_manager.get_latest_assessment(camera_id),
                 }
 
             return {
@@ -665,6 +728,8 @@ class MotionAnalyticsManager:
                 "active_time_60s": 0.0,
                 "state_transitions": 0,
                 "variability": {"mean_energy": 0.0, "std_energy": 0.0, "min_energy": 0.0, "max_energy": 0.0, "energy_range": 0.0},
+                "baseline": self.baseline_manager.get_baseline(camera_id),
+                "anomaly": self.anomaly_manager.get_latest_assessment(camera_id),
             }
 
     def get_camera_motion_energy(self, camera_id: str) -> Dict[str, Any]:
@@ -803,6 +868,124 @@ class MotionAnalyticsManager:
                     "status": "reset",
                     "reset_cameras": reset_cids,
                 }
+
+    # ─────────────────────────────────────────────────────────────────────────
+    # Stage 12.3.3: Adaptive Baseline Learning & Anomaly Events
+    # ─────────────────────────────────────────────────────────────────────────
+
+    def get_camera_baseline(self, camera_id: str) -> Dict[str, Any]:
+        """Fetch learned adaptive baseline statistics for an individual camera feed."""
+        cam_info = self.camera_manager.get_camera(camera_id)
+        if not cam_info:
+            raise KeyError(f"Camera '{camera_id}' not found in registry.")
+        return self.baseline_manager.get_baseline(camera_id)
+
+    def get_camera_anomaly(self, camera_id: str) -> Dict[str, Any]:
+        """Fetch current statistical anomaly assessment for an individual camera feed."""
+        cam_info = self.camera_manager.get_camera(camera_id)
+        if not cam_info:
+            raise KeyError(f"Camera '{camera_id}' not found in registry.")
+        return self.anomaly_manager.get_latest_assessment(camera_id)
+
+    def get_camera_anomaly_history(self, camera_id: str, limit: int = 100) -> Dict[str, Any]:
+        """Retrieve historical anomaly observations for a camera."""
+        cam_info = self.camera_manager.get_camera(camera_id)
+        if not cam_info:
+            raise KeyError(f"Camera '{camera_id}' not found in registry.")
+        history = self.anomaly_manager.get_history(camera_id, limit=limit)
+        return {
+            "camera_id": camera_id,
+            "sample_count": len(history),
+            "history": history,
+        }
+
+    def get_active_anomalies(self) -> List[Dict[str, Any]]:
+        """Retrieve list of currently active or recently recovered anomaly events across all cameras."""
+        return self.event_manager.get_active_events()
+
+    def get_recent_anomalies(self, limit: int = 50) -> List[Dict[str, Any]]:
+        """Retrieve recent chronological anomaly events."""
+        return self.event_manager.get_recent_events(limit=limit)
+
+    def get_anomaly_summary(self) -> Dict[str, Any]:
+        """
+        Aggregate multi-camera anomaly statistics across all cameras:
+          - Total cameras analyzed
+          - Normal cameras count
+          - Deviating cameras count
+          - Active sustained deviations count
+          - Highest deviation camera
+          - Active anomaly events count
+          - Total events recorded
+        """
+        all_cams = self.camera_manager.list_cameras()
+        active_events = self.event_manager.get_active_events()
+        recent_events = self.event_manager.get_recent_events(limit=200)
+
+        with self._lock:
+            active_cids = [cid for cid, w in self.workers.items() if w.is_alive()]
+
+        assessments = []
+        for c in all_cams:
+            cid = c["camera_id"]
+            assessment = self.anomaly_manager.get_latest_assessment(cid)
+            assessment["camera_name"] = c.get("camera_name", cid)
+            assessment["is_active"] = (cid in active_cids)
+            assessments.append(assessment)
+
+        normal_count = sum(1 for a in assessments if a.get("anomaly_level") == "NORMAL")
+        deviating_count = sum(1 for a in assessments if a.get("anomaly_level") != "NORMAL")
+        sustained_count = sum(1 for a in assessments if a.get("temporal_state") == "SUSTAINED_DEVIATION")
+
+        # Highest deviation camera (by absolute Robust Z score)
+        if assessments:
+            highest_cam = max(assessments, key=lambda a: abs(float(a.get("robust_z_score", 0.0))))
+        else:
+            highest_cam = None
+
+        return {
+            "timestamp": datetime.datetime.now().isoformat(),
+            "total_analyzed_cameras": len(all_cams),
+            "active_monitored_cameras": len(active_cids),
+            "normal_cameras_count": normal_count,
+            "deviating_cameras_count": deviating_count,
+            "sustained_deviations_count": sustained_count,
+            "highest_deviation_camera": highest_cam,
+            "active_anomaly_events_count": len(active_events),
+            "total_events_recorded": len(recent_events),
+        }
+
+    def acknowledge_anomaly_event(self, event_id: str) -> bool:
+        """Acknowledge an anomaly event by ID."""
+        return self.event_manager.acknowledge_event(event_id)
+
+    def reset_camera_baseline(self, camera_id: str) -> Dict[str, Any]:
+        """Reset baseline and anomaly detector state for a single camera."""
+        cam_info = self.camera_manager.get_camera(camera_id)
+        if not cam_info:
+            raise KeyError(f"Camera '{camera_id}' not found in registry.")
+        res = self.baseline_manager.reset_camera_baseline(camera_id)
+        self.anomaly_manager.reset_camera(camera_id)
+        self.event_manager.reset_camera(camera_id)
+        return res
+
+    def reset_all_baselines(self, simulated_only: bool = True) -> Dict[str, Any]:
+        """
+        Reset baselines across cameras.
+        If simulated_only=True, strictly resets simulated feeds without altering physical RTSP cameras.
+        """
+        res = self.baseline_manager.reset_all_baselines(
+            camera_manager=self.camera_manager,
+            simulated_only=simulated_only,
+        )
+        if simulated_only:
+            sim_ids = set(res.get("reset_cameras", []))
+            for cid in sim_ids:
+                self.anomaly_manager.reset_camera(cid)
+                self.event_manager.reset_camera(cid)
+        else:
+            self.anomaly_manager.reset_all()
+        return res
 
     def get_preview_jpeg(self, camera_id: str, preview_type: str = "annotated") -> bytes:
         """Fetch motion preview JPEG bytes for visualization."""

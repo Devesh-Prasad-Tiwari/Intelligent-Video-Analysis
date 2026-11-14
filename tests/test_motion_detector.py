@@ -348,3 +348,75 @@ def test_api_temporal_analytics_endpoints(client):
     assert res_reset_all.status_code == 200
     assert res_reset_all.json()["status"] == "reset"
 
+
+def test_api_baseline_and_anomaly_endpoints(client):
+    """Verify Stage 12.3.3 adaptive baseline, anomaly scoring, and event endpoints."""
+    cams = client.get("/api/live/cameras").json().get("cameras", [])
+    if not cams:
+        reg_res = client.post("/api/live/cameras/demo", json={
+            "camera_id": "CAM_ANO_TEST",
+            "camera_name": "Anomaly Test Cam",
+            "auto_connect": False,
+        })
+        cid = "CAM_ANO_TEST"
+    else:
+        cid = cams[0]["camera_id"]
+
+    # 1. GET /api/live/cameras/{cid}/baseline
+    res_base = client.get(f"/api/live/cameras/{cid}/baseline")
+    assert res_base.status_code == 200
+    b_data = res_base.json()
+    assert b_data["camera_id"] == cid
+    assert "learning_status" in b_data
+    assert "confidence" in b_data
+    assert "ema_energy" in b_data
+    assert "median_energy" in b_data
+    assert "mad" in b_data
+    assert "normal_range_min" in b_data
+    assert "normal_range_max" in b_data
+
+    # 2. GET /api/live/cameras/{cid}/anomaly
+    res_ano = client.get(f"/api/live/cameras/{cid}/anomaly")
+    assert res_ano.status_code == 200
+    a_data = res_ano.json()
+    assert a_data["camera_id"] == cid
+    assert "robust_z_score" in a_data
+    assert "anomaly_level" in a_data
+    assert "temporal_state" in a_data
+    assert "explanation" in a_data
+
+    # 3. GET /api/live/cameras/{cid}/anomaly/history
+    res_ano_hist = client.get(f"/api/live/cameras/{cid}/anomaly/history?limit=10")
+    assert res_ano_hist.status_code == 200
+    h_data = res_ano_hist.json()
+    assert h_data["camera_id"] == cid
+    assert isinstance(h_data["history"], list)
+
+    # 4. GET /api/live/analytics/anomalies
+    res_active = client.get("/api/live/analytics/anomalies")
+    assert res_active.status_code == 200
+    assert "events" in res_active.json()
+
+    # 5. GET /api/live/analytics/anomalies/summary
+    res_sum = client.get("/api/live/analytics/anomalies/summary")
+    assert res_sum.status_code == 200
+    s_data = res_sum.json()
+    assert "total_analyzed_cameras" in s_data
+    assert "normal_cameras_count" in s_data
+    assert "deviating_cameras_count" in s_data
+    assert "active_anomaly_events_count" in s_data
+
+    # 6. POST /api/live/cameras/{cid}/baseline/reset
+    res_reset_cam = client.post(f"/api/live/cameras/{cid}/baseline/reset")
+    assert res_reset_cam.status_code == 200
+    assert res_reset_cam.json()["status"] == "ok"
+
+    # 7. POST /api/live/analytics/baselines/reset
+    res_reset_all = client.post("/api/live/analytics/baselines/reset", json={"simulated_only": True})
+    assert res_reset_all.status_code == 200
+    assert res_reset_all.json()["status"] == "ok"
+
+    # 8. POST /api/live/analytics/anomalies/{event_id}/acknowledge (404 on bad id)
+    res_ack_404 = client.post("/api/live/analytics/anomalies/fake_event_id/acknowledge")
+    assert res_ack_404.status_code == 404
+

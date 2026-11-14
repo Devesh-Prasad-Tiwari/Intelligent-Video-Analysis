@@ -1706,6 +1706,10 @@ class HistoryResetRequest(BaseModel):
     camera_id: Optional[str] = None
 
 
+class BaselineResetRequest(BaseModel):
+    simulated_only: bool = True
+
+
 @api_router.get("/live/cameras/{camera_id}/motion-energy")
 def get_camera_motion_energy_endpoint(camera_id: str):
     """
@@ -1788,6 +1792,118 @@ def reset_activity_history(req: Optional[HistoryResetRequest] = None):
             raise HTTPException(status_code=404, detail=f"Camera '{valid_cid}' not found in registry.")
     else:
         return motion_analytics_manager.reset_history(camera_id=None)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Stage 12.3.3 – Adaptive Baseline Learning & Anomaly Detection Endpoints
+# ─────────────────────────────────────────────────────────────────────────────
+
+@api_router.get("/live/cameras/{camera_id}/baseline")
+def get_camera_baseline_endpoint(camera_id: str):
+    """
+    Returns learned adaptive baseline statistics for an individual camera feed:
+    historical average (EMA), median, MAD, std dev, min/max, normal activity range,
+    learning status, and confidence score.
+    """
+    try:
+        valid_cid = validate_camera_id(camera_id)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    try:
+        return motion_analytics_manager.get_camera_baseline(valid_cid)
+    except KeyError:
+        raise HTTPException(status_code=404, detail=f"Camera '{valid_cid}' not found in registry.")
+
+
+@api_router.get("/live/cameras/{camera_id}/anomaly")
+def get_camera_anomaly_endpoint(camera_id: str):
+    """
+    Returns current statistical motion anomaly assessment for a camera:
+    current motion energy, baseline stats, Robust Z-Score, anomaly level,
+    temporal validation state (transient vs sustained), and natural language explanation.
+    """
+    try:
+        valid_cid = validate_camera_id(camera_id)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    try:
+        return motion_analytics_manager.get_camera_anomaly(valid_cid)
+    except KeyError:
+        raise HTTPException(status_code=404, detail=f"Camera '{valid_cid}' not found in registry.")
+
+
+@api_router.get("/live/cameras/{camera_id}/anomaly/history")
+def get_camera_anomaly_history_endpoint(camera_id: str, limit: int = 100):
+    """
+    Returns historical anomaly assessment observations for a camera.
+    """
+    try:
+        valid_cid = validate_camera_id(camera_id)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    try:
+        return motion_analytics_manager.get_camera_anomaly_history(valid_cid, limit=limit)
+    except KeyError:
+        raise HTTPException(status_code=404, detail=f"Camera '{valid_cid}' not found in registry.")
+
+
+@api_router.get("/live/analytics/anomalies")
+def get_active_anomalies_endpoint():
+    """
+    Returns list of active or recently sustained anomaly events across all surveillance cameras.
+    """
+    return {
+        "timestamp": datetime.datetime.now().isoformat(),
+        "events": motion_analytics_manager.get_active_anomalies(),
+    }
+
+
+@api_router.get("/live/analytics/anomalies/summary")
+def get_anomalies_summary_endpoint():
+    """
+    Returns aggregate multi-camera anomaly statistics across all cameras:
+    total analyzed cameras, normal cameras, deviating cameras, sustained deviations count,
+    highest deviation camera, and active anomaly events count.
+    """
+    return motion_analytics_manager.get_anomaly_summary()
+
+
+@api_router.post("/live/analytics/anomalies/{event_id}/acknowledge")
+def acknowledge_anomaly_event_endpoint(event_id: str):
+    """
+    Acknowledges an active anomaly event.
+    """
+    if not event_id or len(event_id) > 128:
+        raise HTTPException(status_code=400, detail="Invalid event identifier.")
+    success = motion_analytics_manager.acknowledge_anomaly_event(event_id)
+    if not success:
+        raise HTTPException(status_code=404, detail=f"Anomaly event '{event_id}' not found.")
+    return {"status": "ok", "event_id": event_id, "message": "Event acknowledged successfully."}
+
+
+@api_router.post("/live/cameras/{camera_id}/baseline/reset")
+def reset_camera_baseline_endpoint(camera_id: str):
+    """
+    Resets the learned statistical baseline and anomaly state for an individual camera.
+    """
+    try:
+        valid_cid = validate_camera_id(camera_id)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    try:
+        return motion_analytics_manager.reset_camera_baseline(valid_cid)
+    except KeyError:
+        raise HTTPException(status_code=404, detail=f"Camera '{valid_cid}' not found in registry.")
+
+
+@api_router.post("/live/analytics/baselines/reset")
+def reset_all_baselines_endpoint(req: Optional[BaselineResetRequest] = None):
+    """
+    Resets learned baselines across simulated surveillance feeds.
+    By default (simulated_only=True), physical RTSP cameras are untouched.
+    """
+    simulated_only = req.simulated_only if req else True
+    return motion_analytics_manager.reset_all_baselines(simulated_only=simulated_only)
 
 
 

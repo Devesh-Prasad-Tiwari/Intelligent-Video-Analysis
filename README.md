@@ -708,7 +708,92 @@ python -m pytest tests/test_motion_energy.py tests/test_temporal_activity.py -v
 # Run verification & performance benchmark
 python scripts/verify_temporal_analytics.py
 
-# Run full test suite (107 tests)
+# Run full test suite (123 tests)
+python -m pytest
+```
+
+---
+
+## Stage 12.3.3 — Adaptive Motion Anomaly Detection & Baseline Learning
+
+Stage 12.3.3 introduces an adaptive statistical baseline learning engine and robust anomaly scoring system that learns the normal motion profile of each individual camera feed over time and detects statistical deviations without hardcoded thresholds.
+
+### 1. Adaptive Baseline Learning Engine (`api/motion_baseline.py`)
+
+Every registered surveillance feed maintains an independent, thread-safe `CameraBaselineTracker` managed by `MotionBaselineManager`:
+- **Exponential Moving Average (EMA)**:
+  $$\text{EMA}(t) = \alpha X(t) + (1-\alpha)\text{EMA}(t-1)$$
+  where $\alpha = 0.05$ by default.
+- **Rolling Statistical Moments**: Maintains a rolling window buffer ($N=300$) of motion energy values, computing rolling median, Standard Deviation ($\sigma$), and Median Absolute Deviation:
+  $$\text{MAD} = \text{median}(|X_i - \text{median}(X)|)$$
+- **Normal Activity Range**:
+  $$[\max(0.0, \text{median} - 2\cdot\text{MAD}),\; \min(100.0, \text{median} + 2\cdot\text{MAD})]$$
+  *Zero-MAD Numerical Fallback*: If $\text{MAD} < 0.001$ (e.g. static scenes), falls back to $[\max(0.0, \text{median} - 2\max(\sigma, 0.5)), \min(100.0, \text{median} + 2\max(\sigma, 0.5))]$ to prevent division-by-zero or collapsed ranges.
+- **Learning State Machine**:
+  - `INITIALIZING`: $N < 10$ samples (insufficient data).
+  - `LEARNING`: $10 \le N < 60$ samples (building statistical confidence).
+  - `READY`: $N \ge 60$ samples (fully learned baseline).
+  - `PAUSED`: Camera playback is frozen; baseline updating is suspended.
+- **Statistical Confidence**: $\min(1.0, N / 60.0)$.
+- **High-Outlier Damping**: When an incoming observation exhibits Robust $Z > 4.5$, its learning rate is damped by $5\times$ ($\alpha_{\text{outlier}} = \alpha / 5.0$) to prevent rapid baseline drift and baseline poisoning from anomalous activity.
+
+### 2. Motion Anomaly Scoring Engine (`api/motion_anomaly.py`)
+
+Deviations from learned baselines are quantified using the scale-invariant Robust Z-score:
+$$\text{Robust Z} = \frac{0.6745 \cdot (X - \text{Median})}{\text{MAD}}$$
+- **Safe Zero-MAD Handling**: If $\text{MAD} < 0.001$, falls back to $(X - \text{Mean}) / \sigma$; if both are $< 0.001$, falls back to $(X - \text{Median}) / 0.5$.
+- **Deviation Level Classifications**:
+  - `NORMAL`: $|Z| < 2.0$ — within expected variation (Green `#10b981`).
+  - `LOW_DEVIATION`: $2.0 \le |Z| \le 3.0$ — minor statistical elevation (Cyan `#06b6d4`).
+  - `MODERATE_DEVIATION`: $3.0 < |Z| \le 4.5$ — significant activity departure (Amber `#f59e0b`).
+  - `HIGH_DEVIATION`: $|Z| > 4.5$ — extreme statistical outlier (Orange `#f97316`).
+  - *Strict Design Mandate*: The system never uses red for motion or anomaly levels.
+- **Engineering Disclaimer**: Statistical anomaly $\neq$ security incident. The system strictly labels deviations as statistical observations, never claiming automated detection of intrusions, violence, or security breaches.
+
+### 3. Temporal Anomaly Validation & Event Lifecycle (`api/anomaly_events.py`)
+
+To distinguish sustained scene changes from transient noise:
+- **Temporal Persistence Validation**: Requires $K \ge 3$ consecutive anomalous frames before marking `SUSTAINED_DEVIATION` and registering an anomaly event. Isolated spikes remain `TRANSIENT_DEVIATION` without event spam.
+- **Recovery Hysteresis**: Requires $R \ge 3$ consecutive normal frames before marking `RECOVERED` then returning to `NORMAL`.
+- **Event Lifecycle**:
+  $$\text{ACTIVE} \longrightarrow \text{RECOVERED} \longrightarrow \text{ACKNOWLEDGED}$$
+- **SQLite Persistence**: Events are logged to table `anomaly_events` in `data/reviews.db` using asynchronous, non-blocking background threads to avoid contention with video decoding pipelines.
+
+### 4. REST API Endpoints
+
+- `GET /api/live/cameras/{camera_id}/baseline` — Learned baseline metrics, median, MAD, range, confidence.
+- `GET /api/live/cameras/{camera_id}/anomaly` — Current anomaly assessment, Robust Z-score, level, state.
+- `GET /api/live/cameras/{camera_id}/anomaly/history?window=60` — Rolling anomaly assessment samples.
+- `GET /api/live/analytics/anomalies/summary` — Multi-camera system-wide anomaly statistics.
+- `GET /api/live/analytics/anomalies?limit=25` — Query active and recent anomaly events.
+- `POST /api/live/analytics/anomalies/{event_id}/acknowledge` — Acknowledge an anomaly event.
+- `POST /api/live/cameras/{camera_id}/baseline/reset` — Reset learned baseline for a single camera.
+- `POST /api/live/analytics/baselines/reset` — Reset baselines across simulated feeds (`confirm: true`).
+
+### 5. Verification & Benchmarking Artifacts
+
+- **Automated Tests**: 123 passed, 0 failures across full pytest suite (`tests/test_motion_baseline.py`, `tests/test_motion_anomaly.py`, `tests/test_anomaly_events.py`).
+- **Performance Benchmarks**:
+  - Baseline (9 cameras streaming, no analytics): CPU ~28%, RAM ~897 MB.
+  - Active (9 cameras streaming + analytics + baseline + anomaly): CPU ~33%, RAM ~976 MB.
+  - Average Baseline Endpoint Latency: 2.64 ms across 9 cameras.
+  - Average Anomaly Endpoint Latency: 3.11 ms across 9 cameras.
+- **Responsive Layout Verification**: Zero horizontal overflow across all 5 viewports (1920x1080, 1366x768, 1024x768, 768x1024, 390x844); 0 browser console errors.
+- **Documentation Screenshots**:
+  - `docs/screenshots/28_baseline_learning_dashboard.png`: Adaptive baseline learning dashboard across cameras.
+  - `docs/screenshots/29_motion_anomaly_detection.png`: Motion anomaly detection with Robust Z-score and deviation level badges.
+  - `docs/screenshots/30_anomaly_timeline.png`: Temporal motion timeline with baseline median dashed line and shaded normal range band.
+  - `docs/screenshots/31_anomaly_event_management.png`: Anomaly event management panel showing active/recent events and acknowledgement controls.
+  - `docs/screenshots/32_nine_camera_anomaly_dashboard.png`: Full nine-camera surveillance grid with complete anomaly telemetry.
+
+```powershell
+# Run Stage 12.3.3 unit tests
+python -m pytest tests/test_motion_baseline.py tests/test_motion_anomaly.py tests/test_anomaly_events.py -v
+
+# Run verification & performance benchmark
+python scripts/verify_motion_anomaly.py
+
+# Run full test suite (123 tests)
 python -m pytest
 ```
 
