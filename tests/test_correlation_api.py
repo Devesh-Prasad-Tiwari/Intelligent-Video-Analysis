@@ -90,3 +90,4 @@ def test_correlation_events_and_camera_endpoints(client):
     # 3. Acknowledge non-existent event returns 404
     r_ack404 = client.post("/api/live/analytics/correlation/events/NON_EXISTENT_EVT/acknowledge")
     assert r_ack404.status_code == 404
+

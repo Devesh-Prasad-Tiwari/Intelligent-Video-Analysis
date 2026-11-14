@@ -543,3 +543,4 @@ class CameraTopologyManager:
             "nodes": nodes,
             "edges": edges,
         }
+

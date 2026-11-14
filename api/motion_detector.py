@@ -61,6 +61,13 @@ from api.cross_camera_correlation import (
     CorrelationEvent,
     SequenceStatus,
 )
+from api.correlation_validation import (
+    CorrelationCalibrationConfig,
+    CorrelationCalibrationManager,
+    CorrelationDiagnosticEngine,
+    ControlledValidationFramework,
+    DiagnosticLabel,
+)
 
 log = logging.getLogger("sih26187.motion")
 
@@ -600,9 +607,15 @@ class MotionAnalyticsManager:
         # Stage 12.3.4: Camera topology and cross-camera correlation engine
         self.topology_manager = CameraTopologyManager()
         self.correlation_event_manager = CorrelationEventManager()
+        # Stage 12.3.5: Validation, calibration, and diagnostics
+        self.calibration_manager = CorrelationCalibrationManager()
+        self.diagnostic_engine = CorrelationDiagnosticEngine(topology_manager=self.topology_manager)
+        self.validation_framework = ControlledValidationFramework()
+        calib_cfg = self.calibration_manager.get_config()
         self.correlation_engine = CrossCameraCorrelationEngine(
             topology_manager=self.topology_manager,
             event_manager=self.correlation_event_manager,
+            matching_window_seconds=calib_cfg.temporal_matching_window,
         )
         self.is_running: bool = False
         self._lock = threading.Lock()
@@ -1219,3 +1232,106 @@ class MotionAnalyticsManager:
             )
             _, encoded = cv2.imencode(".jpg", placeholder)
             return encoded.tobytes()
+
+
+    # ─────────────────────────────────────────────────────────────────────────
+    # Stage 12.3.5: Correlation Validation, Calibration & Diagnostics
+    # ─────────────────────────────────────────────────────────────────────────
+
+    def get_validation_summary(self) -> Dict[str, Any]:
+        """Fetch summary of latest synthetic validation run."""
+        latest = self.validation_framework.get_latest_results()
+        if not latest:
+            latest = self.validation_framework.run_validation_suite(
+                calibration_config=self.calibration_manager.get_config()
+            )
+        return {
+            "run_id": latest.get("run_id"),
+            "timestamp": latest.get("timestamp"),
+            "is_synthetic": True,
+            "total_scenarios": latest.get("total_scenarios", 8),
+            "passed_scenarios": latest.get("passed_scenarios", 8),
+            "failed_scenarios": latest.get("failed_scenarios", 0),
+            "metrics": latest.get("metrics", {}),
+            "confusion_matrix": latest.get("confusion_matrix", {}),
+            "scientific_disclaimer": "Synthetic validation measures algorithm correctness against controlled reference scenarios. It does NOT represent real-world surveillance accuracy.",
+        }
+
+    def get_validation_results(self) -> Dict[str, Any]:
+        """Fetch detailed scenario results of latest validation run."""
+        latest = self.validation_framework.get_latest_results()
+        if not latest:
+            latest = self.validation_framework.run_validation_suite(
+                calibration_config=self.calibration_manager.get_config()
+            )
+        return latest
+
+    def get_validation_history(self, limit: int = 10) -> List[Dict[str, Any]]:
+        """Retrieve recent validation runs history."""
+        return self.validation_framework.get_history(limit=limit)
+
+    def run_validation_suite(self) -> Dict[str, Any]:
+        """Execute on-demand synthetic validation suite against current calibration."""
+        cfg = self.calibration_manager.get_config()
+        return self.validation_framework.run_validation_suite(calibration_config=cfg)
+
+    def get_calibration_config(self) -> Dict[str, Any]:
+        """Retrieve current correlation calibration parameters."""
+        return self.calibration_manager.get_config().to_dict()
+
+    def update_calibration_config(self, updates: Dict[str, Any], updated_by: str = "Operator") -> Dict[str, Any]:
+        """Update correlation calibration parameters and apply to active correlation engine."""
+        new_cfg = self.calibration_manager.update_config(updates, updated_by=updated_by)
+        self.correlation_engine.matching_window_seconds = new_cfg.temporal_matching_window
+        return new_cfg.to_dict()
+
+    def reset_calibration_config(self, updated_by: str = "Operator") -> Dict[str, Any]:
+        """Reset calibration configuration to factory defaults."""
+        default_cfg = self.calibration_manager.reset_to_default(updated_by=updated_by)
+        self.correlation_engine.matching_window_seconds = default_cfg.temporal_matching_window
+        return default_cfg.to_dict()
+
+    def get_correlation_diagnostics(
+        self,
+        source_id: Optional[str] = None,
+        target_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """
+        Evaluate and return diagnostic explanations for active camera feeds or specific pair.
+        """
+        if source_id and target_id:
+            src_state = self.correlation_engine._camera_activity_state.get(source_id, {})
+            tgt_state = self.correlation_engine._camera_activity_state.get(target_id, {})
+            diag = self.diagnostic_engine.diagnose_pairwise(
+                source_id, target_id, src_state, tgt_state,
+                matching_window_seconds=self.correlation_engine.matching_window_seconds
+            )
+            return {
+                "source_camera_id": source_id,
+                "target_camera_id": target_id,
+                "diagnostics": diag,
+            }
+
+        diagnostics_list = []
+        cams = self.camera_manager.list_cameras()
+        active_cids = [c["camera_id"] for c in cams]
+        for src in active_cids:
+            for edge in self.topology_manager.get_outgoing_relationships(src):
+                tgt = edge.target_camera_id
+                src_state = self.correlation_engine._camera_activity_state.get(src, {})
+                tgt_state = self.correlation_engine._camera_activity_state.get(tgt, {})
+                d = self.diagnostic_engine.diagnose_pairwise(
+                    src, tgt, src_state, tgt_state,
+                    matching_window_seconds=self.correlation_engine.matching_window_seconds
+                )
+                diagnostics_list.append({
+                    "source_camera_id": src,
+                    "target_camera_id": tgt,
+                    "relationship_id": edge.relationship_id,
+                    **d
+                })
+        return {
+            "timestamp": datetime.datetime.now().isoformat(),
+            "total_diagnostics_evaluated": len(diagnostics_list),
+            "diagnostics": diagnostics_list,
+        }

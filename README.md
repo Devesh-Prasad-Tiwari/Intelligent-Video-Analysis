@@ -914,6 +914,146 @@ python -m pytest tests/test_camera_topology.py tests/test_cross_camera_correlati
 
 # Run verification & performance benchmark
 python scripts/verify_cross_camera_correlation.py
+```
+
+---
+
+## Stage 12.3.5 — Correlation Validation, Calibration & Operational Reliability
+
+Stage 12.3.5 introduces an empirical validation framework, false correlation diagnostic engine, and calibration management system that mathematically validates, diagnoses, and calibrates the cross-camera spatial correlation pipeline across 8 synthetic test scenarios.
+
+### 1. Architectural Principles & Scientific Disclaimers
+
+The Stage 12.3.5 architecture adheres strictly to operational boundaries:
+1. **Conceptual Separation**:
+   $$\text{Motion Detection} \neq \text{Statistical Anomaly} \neq \text{Temporal Correlation} \neq \text{Object Identity} \neq \text{Confirmed Incident}$$
+2. **Strict Identity Boundary**: Temporal sequence association measures correlated activity transitions across sector topology. It **does NOT perform biometric identification, face recognition, or person re-identification (Re-ID)**.
+3. **Synthetic Validation Labeling**: All benchmark results are explicitly labeled as synthetic reference evaluations verifying software correctness. They are **never presented as real-world operational surveillance accuracy**.
+
+```
+                           Controlled Synthetic Scenarios
+                     ┌────────────────────────────────────────┐
+                     │ 8 Synthetic Temporal/Spatial Sequences │
+                     └───────────────────┬────────────────────┘
+                                         ▼
+                     ┌────────────────────────────────────────┐
+                     │ Controlled Validation Framework        │
+                     │  - Isolated In-Memory Engine Execution │
+                     │  - Exact Mathematical Metric Engine    │
+                     │  - SQLite Benchmark History Log        │
+                     └───────────────────┬────────────────────┘
+                                         │
+               ┌─────────────────────────┼────────────────────────┐
+               ▼                         ▼                        ▼
+    ┌─────────────────────┐   ┌─────────────────────┐  ┌─────────────────────┐
+    │ 2x2 Confusion Matrix│   │ False Correlation   │  │ Correlation         │
+    │  - True Positives   │   │ Diagnostic Engine   │  │ Calibration Manager │
+    │  - False Positives  │   │  - Rejection Codes  │  │  - 7 Parameters     │
+    │  - True Negatives   │   │  - Root Cause Rules │  │  - Boundary Checks  │
+    │  - False Negatives  │   │  - Pair Inspector   │  │  - Reset-to-Default │
+    └─────────────────────┘   └─────────────────────┘  └─────────────────────┘
+```
+
+---
+
+### 2. Controlled Synthetic Scenarios Suite
+
+The validation framework runs 8 synthetic test scenarios with ground-truth classifications:
+
+| Scenario ID | Name | Pattern / Injected Profile | Expected Outcome | Classification |
+|---|---|---|---|:---:|
+| `SCENARIO_1_VALID_SEQUENTIAL` | Valid Sequential Transit | Sequential activity across CAM_01 ➔ CAM_02 ➔ CAM_03 with 10s hop delays within topology window | `CORRELATED_SEQUENCE` | **TP** |
+| `SCENARIO_2_SIMULTANEOUS_ACTIVITY` | Simultaneous Multi-Sector Activity | Co-occurring motion burst across CAM_01 and CAM_02 ($\Delta t < 2.0\text{s}$) rejecting handover | `NO_CORRELATION` | **TN** |
+| `SCENARIO_3_DELAYED_ACTIVITY` | Delayed Activity Beyond Window | Arrival at CAM_02 45s after CAM_01, exceeding maximum transit window | `NO_CORRELATION` | **TN** |
+| `SCENARIO_4_ISOLATED_ACTIVITY` | Isolated Single-Camera Motion | Activity on CAM_01 with no successor transitions across topology | `NO_CORRELATION` | **TN** |
+| `SCENARIO_5_REPEATED_ACTIVITY` | Repeated Activity on Same Camera | High-frequency activity bursts on CAM_01 suppressed by deduplication | `NO_CORRELATION` | **TN** |
+| `SCENARIO_6_REVERSE_SEQUENCE` | Reverse Topological Sequence | Movement against directed topology flow (CAM_03 ➔ CAM_02 ➔ CAM_01) | `NO_CORRELATION` | **TN** |
+| `SCENARIO_7_UNRELATED_ACTIVITY` | Unrelated Activity in Disconnected Sector | Activity on CAM_01 and CAM_09 with no topological adjacency link | `NO_CORRELATION` | **TN** |
+| `SCENARIO_8_INCOMPLETE_SEQUENCE` | Incomplete Activity Sequence | Transit starts CAM_01 ➔ CAM_02 but stalls before reaching minimum hops or expires | `NO_CORRELATION` | **TN** |
+
+---
+
+### 3. Exact Mathematical Formulations
+
+All benchmark metrics incorporate division-by-zero protection:
+
+- **Precision (Positive Predictive Value)**:
+  $$\text{Precision} = \begin{cases} \frac{TP}{TP + FP} & \text{if } TP + FP > 0 \\ 0.0 & \text{otherwise} \end{cases}$$
+- **Recall (Sensitivity / True Positive Rate)**:
+  $$\text{Recall} = \begin{cases} \frac{TP}{TP + FN} & \text{if } TP + FN > 0 \\ 0.0 & \text{otherwise} \end{cases}$$
+- **$F_1$-Score (Harmonic Mean)**:
+  $$F_1 = \begin{cases} \frac{2 \cdot \text{Precision} \cdot \text{Recall}}{\text{Precision} + \text{Recall}} & \text{if } \text{Precision} + \text{Recall} > 0 \\ 0.0 & \text{otherwise} \end{cases}$$
+- **False Positive Rate (FPR)**:
+  $$\text{FPR} = \begin{cases} \frac{FP}{FP + TN} & \text{if } FP + TN > 0 \\ 0.0 & \text{otherwise} \end{cases}$$
+- **Average Detection Delay**:
+  $$\text{Delay} = \frac{1}{N_{pos}} \sum_{i=1}^{N_{pos}} \Delta t_i$$
+- **Sequence Completion Rate**:
+  $$\text{Completion Rate} = \frac{N_{completed}}{N_{pos}}$$
+
+---
+
+### 4. False Correlation Diagnostic Engine
+
+When cross-camera activity transitions fail correlation criteria, the diagnostic engine isolates root causes:
+
+- `SIMULTANEOUS_ACTIVITY`: Transit delta is below minimum physical travel time ($\Delta t < t_{min}$). Indicates parallel movement or global environmental triggers (wind, lighting).
+- `TEMPORAL_MISMATCH`: Elapsed delta exceeds maximum sector travel time plus matching window ($\Delta t > t_{max} + W$).
+- `WEAK_TOPOLOGY_RELATIONSHIP`: Directed adjacency is absent, disabled, or below confidence threshold.
+- `ENERGY_MISMATCH`: Movement signatures exhibit disparate motion intensities ($>70\%$ relative delta).
+- `INSUFFICIENT_EVIDENCE`: Activity magnitude fails statistical validity (motion energy $< 4.0$ or Robust $Z < 1.8$).
+- `NORMAL_CORRELATION`: Sequential activity satisfies transit window and energy profile consistency.
+
+---
+
+### 5. Correlation Calibration Management
+
+Parameters can be adjusted in real time via REST API or the UI configuration editor with boundary enforcement and SQLite persistence:
+
+| Parameter | Allowed Range | Default Value | Description |
+|---|:---:|:---:|---|
+| `temporal_matching_window` | $5.0 - 120.0\,\text{s}$ | $30.0\,\text{s}$ | Maximum elapsed window for linear decay matching |
+| `expected_min_travel_time` | $0.0 - 300.0\,\text{s}$ | $2.0\,\text{s}$ | Minimum transit threshold; faster transitions rejected as simultaneous |
+| `expected_max_travel_time` | $5.0 - 600.0\,\text{s}$ | $30.0\,\text{s}$ | Maximum expected transit duration between adjacent sectors |
+| `correlation_confidence_threshold` | $10.0 - 100.0\,\%$ | $50.0\,\%$ | Minimum score required to promote candidate sequence |
+| `min_sequence_length` | $1 - 10\,\text{hops}$ | $2\,\text{hops}$ | Minimum sector hops required for sequence classification |
+| `sequence_expiration_timeout` | $10.0 - 600.0\,\text{s}$ | $60.0\,\text{s}$ | Inactivity timeout before candidate tracking chain expires |
+| `duplicate_suppression_window` | $5.0 - 300.0\,\text{s}$ | $30.0\,\text{s}$ | Deduplication suppression window preventing duplicate chains |
+
+---
+
+### 6. REST API Reference
+
+| Method | Endpoint | Description |
+|---|---|---|
+| `GET` | `/live/analytics/validation/summary` | High-level validation KPIs (Precision, Recall, F1, FPR, Delay, Completion) |
+| `GET` | `/live/analytics/validation/results` | Detailed per-scenario evaluations (TP/FP/TN/FN) and confusion matrix |
+| `GET` | `/live/analytics/validation/history` | Historical validation runs from SQLite (`limit` query parameter) |
+| `POST` | `/live/analytics/validation/run` | Executes on-demand 8-scenario controlled synthetic validation suite |
+| `GET` | `/live/analytics/validation/config` | Current correlation calibration configuration parameters |
+| `PUT` | `/live/analytics/validation/config` | Updates calibration parameters with boundary enforcement |
+| `POST` | `/live/analytics/validation/config/reset` | Resets calibration parameters back to factory defaults |
+| `GET` | `/live/analytics/correlation/diagnostics` | Evaluates pair-wise camera transitions for false correlation root causes |
+
+---
+
+### 7. Verification & UI Dashboards
+
+```powershell
+# Run Stage 12.3.5 unit and integration tests (25 tests)
+python -m pytest tests/test_correlation_validation.py tests/test_correlation_calibration.py tests/test_correlation_diagnostics.py tests/test_validation_api.py -v
+
+# Run verification, benchmarks, and Selenium screenshot capture across 5 viewports
+python scripts/verify_correlation_validation.py
+
+# Run full repository test suite (161 tests)
+python -m pytest
+```
+
+Captured verification screenshots:
+- `docs/screenshots/37_correlation_validation_dashboard.png`: Full validation dashboard panel with disclaimer, KPIs, confusion matrix, and scenarios table.
+- `docs/screenshots/38_validation_confusion_matrix.png`: 2x2 validation confusion matrix showing TP, FP, TN, FN.
+- `docs/screenshots/39_correlation_diagnostics.png`: Diagnostics panel with diagnostic codes and pair inspector.
+- `docs/screenshots/40_calibration_configuration.png`: Calibration configuration sliders and form controls.
 
 # Run full repository test suite (136 tests)
 python -m pytest

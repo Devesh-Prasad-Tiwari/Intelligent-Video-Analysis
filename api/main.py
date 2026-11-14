@@ -1733,6 +1733,26 @@ class CorrelationAcknowledgeRequest(BaseModel):
     acknowledged_by: Optional[str] = Field("Operator", max_length=64)
 
 
+class ValidationConfigUpdate(BaseModel):
+    temporal_matching_window: Optional[float] = Field(None, ge=5.0, le=120.0)
+    expected_min_travel_time: Optional[float] = Field(None, ge=0.0, le=300.0)
+    expected_max_travel_time: Optional[float] = Field(None, ge=5.0, le=600.0)
+    correlation_confidence_threshold: Optional[float] = Field(None, ge=10.0, le=100.0)
+    min_sequence_length: Optional[int] = Field(None, ge=1, le=10)
+    sequence_expiration_timeout: Optional[float] = Field(None, ge=10.0, le=600.0)
+    duplicate_suppression_window: Optional[float] = Field(None, ge=5.0, le=300.0)
+    updated_by: Optional[str] = Field("Operator", max_length=64)
+
+
+class ValidationConfigResetRequest(BaseModel):
+    updated_by: Optional[str] = Field("Operator", max_length=64)
+
+
+class ValidationRunRequest(BaseModel):
+    scenarios: Optional[list[str]] = None
+    executed_by: Optional[str] = Field("Operator", max_length=64)
+
+
 @api_router.get("/live/cameras/{camera_id}/motion-energy")
 def get_camera_motion_energy_endpoint(camera_id: str):
     """
@@ -2064,6 +2084,104 @@ def acknowledge_correlation_event_endpoint(event_id: str, req: Optional[Correlat
     if not success:
         raise HTTPException(status_code=404, detail=f"Correlation event '{event_id}' not found.")
     return {"status": "ok", "event_id": event_id, "acknowledged_by": by, "message": "Event acknowledged successfully."}
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Stage 12.3.5 – Correlation Validation, Calibration & Operational Reliability
+# ─────────────────────────────────────────────────────────────────────────────
+
+@api_router.get("/live/analytics/validation/summary")
+def get_validation_summary_endpoint():
+    """
+    Returns high-level synthetic correlation validation metrics:
+    Precision, Recall, F1-Score, False Positive Rate, Average Detection Delay,
+    Sequence Completion Rate, and execution metadata.
+    """
+    return motion_analytics_manager.get_validation_summary()
+
+
+@api_router.get("/live/analytics/validation/results")
+def get_validation_results_endpoint():
+    """
+    Returns full results of the latest synthetic validation run,
+    including detailed per-scenario evaluations (TP/FP/TN/FN) and confusion matrix breakdown.
+    """
+    return motion_analytics_manager.get_validation_results()
+
+
+@api_router.get("/live/analytics/validation/history")
+def get_validation_history_endpoint(limit: int = Query(20, ge=1, le=100)):
+    """
+    Returns history of past synthetic validation runs from the SQLite database.
+    """
+    return {
+        "timestamp": datetime.datetime.now().isoformat(),
+        "history": motion_analytics_manager.get_validation_history(limit=limit),
+    }
+
+
+@api_router.post("/live/analytics/validation/run")
+def run_validation_suite_endpoint(req: Optional[ValidationRunRequest] = None):
+    """
+    Executes the 8-scenario controlled synthetic validation suite on demand.
+    Updates the benchmark performance metrics and persists the run to the database.
+    """
+    return motion_analytics_manager.run_validation_suite()
+
+
+@api_router.get("/live/analytics/validation/config")
+def get_validation_config_endpoint():
+    """
+    Returns the current correlation calibration configuration parameters.
+    """
+    return motion_analytics_manager.get_calibration_config()
+
+
+@api_router.put("/live/analytics/validation/config")
+def update_validation_config_endpoint(req: ValidationConfigUpdate):
+    """
+    Updates correlation calibration parameters with boundary validation,
+    persisting changes to the SQLite database and updating the active engine.
+    """
+    updates = {k: v for k, v in (req.model_dump() if hasattr(req, "model_dump") else req.dict()).items() if v is not None and k != "updated_by"}
+    by = req.updated_by or "Operator"
+    try:
+        updated = motion_analytics_manager.update_calibration_config(updates=updates, updated_by=by)
+        return {"status": "ok", "config": updated}
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@api_router.post("/live/analytics/validation/config/reset")
+def reset_validation_config_endpoint(req: Optional[ValidationConfigResetRequest] = None):
+    """
+    Resets correlation calibration parameters back to system factory defaults.
+    """
+    by = req.updated_by if req and req.updated_by else "Operator"
+    reset_cfg = motion_analytics_manager.reset_calibration_config(updated_by=by)
+    return {"status": "ok", "message": "Calibration configuration reset to defaults.", "config": reset_cfg}
+
+
+@api_router.get("/live/analytics/correlation/diagnostics")
+def get_correlation_diagnostics_endpoint(
+    source_id: Optional[str] = Query(None, description="Optional source camera ID filter"),
+    target_id: Optional[str] = Query(None, description="Optional target camera ID filter"),
+):
+    """
+    Evaluates and returns diagnostic explanations for pair-wise camera activity transitions,
+    identifying root causes for false correlation rejections.
+    """
+    if source_id:
+        try:
+            source_id = validate_camera_id(source_id)
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+    if target_id:
+        try:
+            target_id = validate_camera_id(target_id)
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+    return motion_analytics_manager.get_correlation_diagnostics(source_id=source_id, target_id=target_id)
 
 
 

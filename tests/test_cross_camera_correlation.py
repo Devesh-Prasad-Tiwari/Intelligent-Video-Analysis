@@ -186,7 +186,7 @@ def test_acknowledge_nonexistent_event_returns_false():
 def test_empty_correlation_event_manager_summary():
     """Verify summary stats when event history is empty."""
     from api.cross_camera_correlation import CorrelationEventManager
-    mgr = CorrelationEventManager()
+    mgr = CorrelationEventManager(db_path=":memory:")
     summ = mgr.get_summary()
     assert summ["total_events_recorded"] == 0
     assert summ["active_correlated_sequences"] == 0

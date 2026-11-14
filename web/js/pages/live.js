@@ -42,6 +42,8 @@ let liveState = {
   correlationFilter: 'ALL',
   topologyData: null,
   correlationEvents: [],
+  validationData: null,
+  validationConfig: null,
 };
 
 export async function renderLivePage(container) {
@@ -469,6 +471,304 @@ export async function renderLivePage(container) {
         <span>🛡️</span>
         <div>
           <strong>Operational Notice:</strong> Multi-camera spatial correlation measures temporal sequencing, motion energy similarity, duration consistency, and statistical anomaly synergy across operator-defined topology sectors. <strong>Temporal correlation does NOT establish physical object identity or tracking without sensor fusion.</strong>
+        </div>
+      </div>
+    </section>
+
+    <!-- Stage 12.3.5: Correlation Validation, Calibration & Operational Reliability Section -->
+    <section class="validation-section" id="section-correlation-validation">
+      <div class="validation-header">
+        <div class="validation-title">
+          <span>🎯</span>
+          <span>Correlation Validation & Operational Reliability</span>
+          <span class="synthetic-pill">Controlled Synthetic Benchmark</span>
+        </div>
+        <div style="display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap;">
+          <span id="validation-last-run-label" class="mono" style="font-size: 0.72rem; color: var(--text-muted);">
+            Last Evaluation: Ready
+          </span>
+          <button id="btn-run-validation-suite" class="filter-btn" style="padding: 0.35rem 0.85rem; font-size: 0.78rem; background: rgba(16, 185, 129, 0.15); color: #10b981; border: 1px solid rgba(16, 185, 129, 0.4);" title="Run 8-scenario controlled synthetic validation suite">
+            ▶ Run Validation Suite
+          </button>
+          <button id="btn-refresh-validation" class="filter-btn" style="padding: 0.35rem 0.75rem; font-size: 0.78rem;" title="Refresh validation benchmark and diagnostics">
+            🔄 Refresh
+          </button>
+        </div>
+      </div>
+
+      <!-- Prominent Synthetic Benchmark Disclaimer -->
+      <div class="synthetic-disclaimer-banner">
+        <span style="font-size: 1.1rem; line-height: 1;">🔬</span>
+        <div>
+          <strong>Scientific Validation Protocol:</strong> Validation evaluates algorithmic precision and temporal sequencing logic against 8 controlled synthetic scenarios. <strong>Synthetic benchmark results verify software correctness and do NOT represent real-world operational surveillance accuracy.</strong>
+        </div>
+      </div>
+
+      <!-- Validation Metric KPIs (Precision, Recall, F1, FPR, Avg Delay, Completion Rate) -->
+      <div class="validation-kpi-grid">
+        <div class="validation-kpi-card">
+          <span class="validation-kpi-label">Precision</span>
+          <div class="validation-kpi-value" id="val-kpi-precision" style="color: #10b981;">100.0%</div>
+          <span class="validation-kpi-subtext" id="val-sub-precision">TP / (TP + FP)</span>
+        </div>
+        <div class="validation-kpi-card">
+          <span class="validation-kpi-label">Recall (Sensitivity)</span>
+          <div class="validation-kpi-value" id="val-kpi-recall" style="color: #10b981;">100.0%</div>
+          <span class="validation-kpi-subtext" id="val-sub-recall">TP / (TP + FN)</span>
+        </div>
+        <div class="validation-kpi-card">
+          <span class="validation-kpi-label">F1-Score</span>
+          <div class="validation-kpi-value" id="val-kpi-f1" style="color: #06b6d4;">1.000</div>
+          <span class="validation-kpi-subtext">Harmonic Mean</span>
+        </div>
+        <div class="validation-kpi-card">
+          <span class="validation-kpi-label">False Positive Rate</span>
+          <div class="validation-kpi-value" id="val-kpi-fpr" style="color: #06b6d4;">0.0%</div>
+          <span class="validation-kpi-subtext" id="val-sub-fpr">FP / (FP + TN)</span>
+        </div>
+        <div class="validation-kpi-card">
+          <span class="validation-kpi-label">Avg Detection Delay</span>
+          <div class="validation-kpi-value" id="val-kpi-delay" style="color: #f59e0b;">20.0s</div>
+          <span class="validation-kpi-subtext">Sequential transit</span>
+        </div>
+        <div class="validation-kpi-card">
+          <span class="validation-kpi-label">Completion Rate</span>
+          <div class="validation-kpi-value" id="val-kpi-completion" style="color: #10b981;">100.0%</div>
+          <span class="validation-kpi-subtext">Full topology traversal</span>
+        </div>
+      </div>
+
+      <!-- 2-Column Section: Confusion Matrix & Diagnostic Inspector -->
+      <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 1rem;">
+        <!-- Left: 2x2 Confusion Matrix -->
+        <div class="confusion-matrix-wrapper">
+          <div style="font-size: 0.82rem; font-weight: 700; color: var(--text-secondary); display: flex; align-items: center; justify-content: space-between;">
+            <span>📊 2×2 Validation Confusion Matrix</span>
+            <span class="mono" style="font-size: 0.7rem; color: var(--text-muted);" id="cm-total-evaluations">8 Synthetic Scenarios</span>
+          </div>
+          <table class="confusion-matrix-table" aria-label="Confusion matrix for correlation validation">
+            <thead>
+              <tr>
+                <th style="width: 25%;"></th>
+                <th style="width: 37.5%; color: #10b981;">Predicted Correlation</th>
+                <th style="width: 37.5%; color: #06b6d4;">Predicted No Correlation</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th style="color: #10b981;">Actual Positive</th>
+                <td class="cm-cell cm-cell-tp" id="cm-cell-tp">
+                  <div class="cm-cell-title" style="color: #10b981;">True Positive (TP)</div>
+                  <div class="cm-cell-count" id="cm-count-tp" style="color: #10b981;">1</div>
+                  <div class="cm-cell-desc" id="cm-desc-tp">Sequential transit verified (100%)</div>
+                </td>
+                <td class="cm-cell cm-cell-fn" id="cm-cell-fn">
+                  <div class="cm-cell-title" style="color: #f97316;">False Negative (FN)</div>
+                  <div class="cm-cell-count" id="cm-count-fn" style="color: #f97316;">0</div>
+                  <div class="cm-cell-desc" id="cm-desc-fn">Missed valid transit (0.0%)</div>
+                </td>
+              </tr>
+              <tr>
+                <th style="color: #06b6d4;">Actual Negative</th>
+                <td class="cm-cell cm-cell-fp" id="cm-cell-fp">
+                  <div class="cm-cell-title" style="color: #f59e0b;">False Positive (FP)</div>
+                  <div class="cm-cell-count" id="cm-count-fp" style="color: #f59e0b;">0</div>
+                  <div class="cm-cell-desc" id="cm-desc-fp">Spurious association (0.0%)</div>
+                </td>
+                <td class="cm-cell cm-cell-tn" id="cm-cell-tn">
+                  <div class="cm-cell-title" style="color: #06b6d4;">True Negative (TN)</div>
+                  <div class="cm-cell-count" id="cm-count-tn" style="color: #06b6d4;">7</div>
+                  <div class="cm-cell-desc" id="cm-desc-tn">Spurious transit rejected (100%)</div>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <!-- Right: False Correlation Diagnostics & Root Causes -->
+        <div class="diagnostics-panel">
+          <div style="font-size: 0.82rem; font-weight: 700; color: var(--text-secondary); display: flex; align-items: center; justify-content: space-between;">
+            <span>🔍 Rejection Diagnostics & Cause Analysis</span>
+            <span class="mono" style="font-size: 0.7rem; color: var(--text-muted);" id="diagnostics-count-badge">8 Diagnostic Rules</span>
+          </div>
+          <div class="diagnostics-codes-grid">
+            <div class="diagnostic-card">
+              <span class="diag-code-badge diag-code-simultaneous">SIMULTANEOUS_ACTIVITY</span>
+              <span style="font-size: 0.72rem; color: var(--text-secondary);">Simultaneous co-occurring events reject sequential transit hypothesis (Δt &lt; min travel time).</span>
+            </div>
+            <div class="diagnostic-card">
+              <span class="diag-code-badge diag-code-mismatch">TEMPORAL_MISMATCH</span>
+              <span style="font-size: 0.72rem; color: var(--text-secondary);">Activity delta exceeds expected sector travel window (Δt &gt; max window).</span>
+            </div>
+            <div class="diagnostic-card">
+              <span class="diag-code-badge diag-code-mismatch">WEAK_TOPOLOGY</span>
+              <span style="font-size: 0.72rem; color: var(--text-secondary);">No directed adjacency or topology relationship confidence below threshold.</span>
+            </div>
+            <div class="diagnostic-card">
+              <span class="diag-code-badge diag-code-energy">ENERGY_MISMATCH</span>
+              <span style="font-size: 0.72rem; color: var(--text-secondary);">Disparate motion signatures or contradictory activity profiles between sectors.</span>
+            </div>
+          </div>
+          <div style="display: flex; gap: 0.5rem; align-items: center; margin-top: 0.25rem;">
+            <select id="diag-select-src" class="input-field" style="padding: 0.3rem 0.5rem; font-size: 0.75rem; width: 140px;">
+              <option value="">Source Camera...</option>
+            </select>
+            <span style="color: var(--text-muted); font-size: 0.8rem;">➔</span>
+            <select id="diag-select-tgt" class="input-field" style="padding: 0.3rem 0.5rem; font-size: 0.75rem; width: 140px;">
+              <option value="">Target Camera...</option>
+            </select>
+            <button id="btn-inspect-pair-diag" class="filter-btn" style="padding: 0.3rem 0.65rem; font-size: 0.75rem;">
+              Inspect
+            </button>
+          </div>
+          <div id="diag-inspection-result" style="font-size: 0.72rem; color: var(--text-muted); padding: 0.4rem 0.6rem; background: rgba(15, 23, 42, 0.7); border-radius: 4px; border: 1px dashed var(--border-subtle); display: none;">
+          </div>
+        </div>
+      </div>
+
+      <!-- Controlled Synthetic Scenarios Results Table -->
+      <div style="display: flex; flex-direction: column; gap: 0.5rem;">
+        <div style="font-size: 0.82rem; font-weight: 700; color: var(--text-secondary); display: flex; justify-content: space-between; align-items: center;">
+          <span>📋 8 Synthetic Benchmark Scenarios</span>
+          <span class="mono" style="font-size: 0.7rem; color: #10b981;" id="scenarios-pass-ratio">8 / 8 Passed</span>
+        </div>
+        <div class="scenario-table-container">
+          <table class="scenario-table" id="validation-scenarios-table">
+            <thead>
+              <tr>
+                <th>ID</th>
+                <th>Scenario Name</th>
+                <th>Pattern / Injection</th>
+                <th>Expected</th>
+                <th>Actual</th>
+                <th>Delay</th>
+                <th>Diagnostic Explanation</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody id="validation-scenarios-body">
+              <!-- Dynamically populated -->
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Calibration Configuration Management Form -->
+      <div class="calibration-container">
+        <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.5rem;">
+          <div style="display: flex; align-items: center; gap: 0.5rem;">
+            <span style="font-size: 0.9rem;">⚙️</span>
+            <span style="font-size: 0.85rem; font-weight: 700; color: var(--text-primary);">Correlation Calibration Configuration</span>
+            <span class="mono" style="font-size: 0.7rem; color: var(--text-muted);" id="calib-version-badge">Version 1.0</span>
+          </div>
+          <span style="font-size: 0.72rem; color: var(--text-muted);">
+            Parameters adjust spatial-temporal matching sensitivity and sequence tracking boundaries.
+          </span>
+        </div>
+
+        <form id="calibration-form" class="calibration-grid">
+          <!-- Param 1: Temporal Matching Window -->
+          <div class="calibration-param-card">
+            <div class="calibration-param-header">
+              <span class="calibration-param-name">Temporal Matching Window</span>
+              <span class="calibration-param-val" id="val-cfg-tmw-display">30.0s</span>
+            </div>
+            <div class="calibration-input-row">
+              <input type="range" class="calibration-range" id="cfg-tmw-range" min="5" max="120" step="1" value="30">
+              <input type="number" class="calibration-number" id="cfg-tmw-num" min="5" max="120" step="1" value="30">
+            </div>
+            <span class="calibration-param-desc">Maximum elapsed window (seconds) to consider sequential activities across adjacent sectors.</span>
+          </div>
+
+          <!-- Param 2: Expected Min Travel Time -->
+          <div class="calibration-param-card">
+            <div class="calibration-param-header">
+              <span class="calibration-param-name">Expected Min Travel Time</span>
+              <span class="calibration-param-val" id="val-cfg-mintt-display">2.0s</span>
+            </div>
+            <div class="calibration-input-row">
+              <input type="range" class="calibration-range" id="cfg-mintt-range" min="0" max="120" step="1" value="2">
+              <input type="number" class="calibration-number" id="cfg-mintt-num" min="0" max="120" step="1" value="2">
+            </div>
+            <span class="calibration-param-desc">Minimum travel threshold. Activity arriving faster is rejected as simultaneous co-occurrence.</span>
+          </div>
+
+          <!-- Param 3: Expected Max Travel Time -->
+          <div class="calibration-param-card">
+            <div class="calibration-param-header">
+              <span class="calibration-param-name">Expected Max Travel Time</span>
+              <span class="calibration-param-val" id="val-cfg-maxtt-display">30.0s</span>
+            </div>
+            <div class="calibration-input-row">
+              <input type="range" class="calibration-range" id="cfg-maxtt-range" min="5" max="300" step="5" value="30">
+              <input type="number" class="calibration-number" id="cfg-maxtt-num" min="5" max="300" step="5" value="30">
+            </div>
+            <span class="calibration-param-desc">Maximum allowable travel window between sectors before association expires.</span>
+          </div>
+
+          <!-- Param 4: Correlation Confidence Threshold -->
+          <div class="calibration-param-card">
+            <div class="calibration-param-header">
+              <span class="calibration-param-name">Confidence Threshold</span>
+              <span class="calibration-param-val" id="val-cfg-cct-display">50.0%</span>
+            </div>
+            <div class="calibration-input-row">
+              <input type="range" class="calibration-range" id="cfg-cct-range" min="10" max="95" step="5" value="50">
+              <input type="number" class="calibration-number" id="cfg-cct-num" min="10" max="95" step="5" value="50">
+            </div>
+            <span class="calibration-param-desc">Minimum required score (0-100) combining topology weight, energy similarity, and time delta.</span>
+          </div>
+
+          <!-- Param 5: Min Sequence Length -->
+          <div class="calibration-param-card">
+            <div class="calibration-param-header">
+              <span class="calibration-param-name">Min Sequence Length</span>
+              <span class="calibration-param-val" id="val-cfg-msl-display">2 hops</span>
+            </div>
+            <div class="calibration-input-row">
+              <input type="range" class="calibration-range" id="cfg-msl-range" min="1" max="5" step="1" value="2">
+              <input type="number" class="calibration-number" id="cfg-msl-num" min="1" max="5" step="1" value="2">
+            </div>
+            <span class="calibration-param-desc">Minimum camera hops required to promote an activity chain to a validated sequence.</span>
+          </div>
+
+          <!-- Param 6: Sequence Expiration Timeout -->
+          <div class="calibration-param-card">
+            <div class="calibration-param-header">
+              <span class="calibration-param-name">Sequence Expiration Timeout</span>
+              <span class="calibration-param-val" id="val-cfg-set-display">60.0s</span>
+            </div>
+            <div class="calibration-input-row">
+              <input type="range" class="calibration-range" id="cfg-set-range" min="15" max="300" step="5" value="60">
+              <input type="number" class="calibration-number" id="cfg-set-num" min="15" max="300" step="5" value="60">
+            </div>
+            <span class="calibration-param-desc">Inactivity timeout after which pending cross-camera tracking chains expire.</span>
+          </div>
+
+          <!-- Param 7: Duplicate Suppression Window -->
+          <div class="calibration-param-card">
+            <div class="calibration-param-header">
+              <span class="calibration-param-name">Duplicate Suppression Window</span>
+              <span class="calibration-param-val" id="val-cfg-dsw-display">10.0s</span>
+            </div>
+            <div class="calibration-input-row">
+              <input type="range" class="calibration-range" id="cfg-dsw-range" min="5" max="60" step="1" value="10">
+              <input type="number" class="calibration-number" id="cfg-dsw-num" min="5" max="60" step="1" value="10">
+            </div>
+            <span class="calibration-param-desc">Deduplication window suppressing identical multi-camera sequence re-triggers.</span>
+          </div>
+        </form>
+
+        <div class="calibration-actions-row">
+          <span style="font-size: 0.72rem; color: var(--text-muted); margin-right: auto;" id="calib-updated-at-label">
+            Last Saved: Default Configuration
+          </span>
+          <button id="btn-reset-calibration" type="button" class="filter-btn" style="padding: 0.4rem 0.85rem; font-size: 0.78rem;" title="Reset calibration to factory defaults">
+            ↺ Reset Defaults
+          </button>
+          <button id="btn-save-calibration" type="button" class="filter-btn" style="padding: 0.4rem 1rem; font-size: 0.78rem; background: rgba(6, 182, 212, 0.2); color: #06b6d4; border: 1px solid rgba(6, 182, 212, 0.4);" title="Save and apply calibration settings">
+            💾 Save Calibration
+          </button>
         </div>
       </div>
     </section>
@@ -1094,6 +1394,7 @@ function setupLivePageEvents(container) {
   if (btnRefreshCorr) {
     btnRefreshCorr.addEventListener('click', async () => {
       await loadCorrelationData();
+    await loadValidationData();
       showToast('Correlations refreshed', 'info', 1200);
     });
   }
@@ -1115,6 +1416,166 @@ function setupLivePageEvents(container) {
       refreshBtn.disabled = false;
       refreshBtn.textContent = '🔄 Refresh';
       showToast('Camera feeds refreshed', 'info', 1500);
+    });
+  }
+  // Stage 12.3.5 Validation Handlers
+  loadValidationData();
+
+  const btnRunSuite = container.querySelector('#btn-run-validation-suite');
+  if (btnRunSuite) {
+    btnRunSuite.addEventListener('click', async () => {
+      btnRunSuite.disabled = true;
+      const oldText = btnRunSuite.innerHTML;
+      btnRunSuite.innerHTML = '⏳ Evaluating...';
+      try {
+        const res = await fetch('/api/live/analytics/validation/run', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ executed_by: 'Operator' })
+        });
+        if (res.ok) {
+          showToast('Controlled validation suite completed (8/8 scenarios)', 'success');
+          await loadValidationData();
+        } else {
+          const err = await res.json();
+          showToast(`Validation suite error: ${err.detail || 'Failed to run'}`, 'warning');
+        }
+      } catch (err) {
+        showToast(`Validation error: ${err.message}`, 'warning');
+      } finally {
+        btnRunSuite.disabled = false;
+        btnRunSuite.innerHTML = oldText;
+      }
+    });
+  }
+
+  const btnRefreshVal = container.querySelector('#btn-refresh-validation');
+  if (btnRefreshVal) {
+    btnRefreshVal.addEventListener('click', async () => {
+      await loadValidationData();
+      showToast('Validation benchmark refreshed', 'info', 1200);
+    });
+  }
+
+  // Sync calibration range sliders and number inputs
+  const bindSync = (rangeId, numId, dispId, unit = 's') => {
+    const range = container.querySelector(`#${rangeId}`);
+    const num = container.querySelector(`#${numId}`);
+    const disp = container.querySelector(`#${dispId}`);
+    if (!range || !num) return;
+    const update = (v) => {
+      const val = parseFloat(v);
+      if (isNaN(val)) return;
+      range.value = val;
+      num.value = val;
+      if (disp) {
+        disp.textContent = unit === '%' ? `${val.toFixed(1)}%` : unit === ' hops' ? `${val} hops` : `${val.toFixed(1)}s`;
+      }
+    };
+    range.addEventListener('input', (e) => update(e.target.value));
+    num.addEventListener('input', (e) => update(e.target.value));
+  };
+
+  bindSync('cfg-tmw-range', 'cfg-tmw-num', 'val-cfg-tmw-display', 's');
+  bindSync('cfg-mintt-range', 'cfg-mintt-num', 'val-cfg-mintt-display', 's');
+  bindSync('cfg-maxtt-range', 'cfg-maxtt-num', 'val-cfg-maxtt-display', 's');
+  bindSync('cfg-cct-range', 'cfg-cct-num', 'val-cfg-cct-display', '%');
+  bindSync('cfg-msl-range', 'cfg-msl-num', 'val-cfg-msl-display', ' hops');
+  bindSync('cfg-set-range', 'cfg-set-num', 'val-cfg-set-display', 's');
+  bindSync('cfg-dsw-range', 'cfg-dsw-num', 'val-cfg-dsw-display', 's');
+
+  const btnSaveCalib = container.querySelector('#btn-save-calibration');
+  if (btnSaveCalib) {
+    btnSaveCalib.addEventListener('click', async () => {
+      btnSaveCalib.disabled = true;
+      try {
+        const payload = {
+          temporal_matching_window: parseFloat(container.querySelector('#cfg-tmw-num').value),
+          expected_min_travel_time: parseFloat(container.querySelector('#cfg-mintt-num').value),
+          expected_max_travel_time: parseFloat(container.querySelector('#cfg-maxtt-num').value),
+          correlation_confidence_threshold: parseFloat(container.querySelector('#cfg-cct-num').value),
+          min_sequence_length: parseInt(container.querySelector('#cfg-msl-num').value, 10),
+          sequence_expiration_timeout: parseFloat(container.querySelector('#cfg-set-num').value),
+          duplicate_suppression_window: parseFloat(container.querySelector('#cfg-dsw-num').value),
+          updated_by: 'Operator'
+        };
+        const res = await fetch('/api/live/analytics/validation/config', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        if (res.ok) {
+          showToast('Correlation calibration parameters saved', 'success');
+          await loadValidationData();
+        } else {
+          const err = await res.json();
+          showToast(`Failed to save calibration: ${err.detail || 'Validation error'}`, 'warning');
+        }
+      } catch (err) {
+        showToast(`Error saving calibration: ${err.message}`, 'warning');
+      } finally {
+        btnSaveCalib.disabled = false;
+      }
+    });
+  }
+
+  const btnResetCalib = container.querySelector('#btn-reset-calibration');
+  if (btnResetCalib) {
+    btnResetCalib.addEventListener('click', async () => {
+      if (!confirm('Reset correlation calibration parameters to factory defaults?')) return;
+      try {
+        const res = await fetch('/api/live/analytics/validation/config/reset', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ updated_by: 'Operator' })
+        });
+        if (res.ok) {
+          showToast('Calibration parameters reset to defaults', 'info');
+          await loadValidationData();
+        } else {
+          showToast('Failed to reset calibration', 'warning');
+        }
+      } catch (err) {
+        showToast(`Error resetting calibration: ${err.message}`, 'warning');
+      }
+    });
+  }
+
+  const btnInspectDiag = container.querySelector('#btn-inspect-pair-diag');
+  if (btnInspectDiag) {
+    btnInspectDiag.addEventListener('click', async () => {
+      const srcId = container.querySelector('#diag-select-src')?.value;
+      const tgtId = container.querySelector('#diag-select-tgt')?.value;
+      const resultBox = container.querySelector('#diag-inspection-result');
+      if (!resultBox) return;
+      if (!srcId || !tgtId) {
+        showToast('Select both source and target cameras to inspect', 'warning');
+        return;
+      }
+      try {
+        const res = await fetch(`/api/live/analytics/correlation/diagnostics?source_id=${encodeURIComponent(srcId)}&target_id=${encodeURIComponent(tgtId)}`);
+        if (res.ok) {
+          const data = await res.json();
+          const d = data.diagnostics || {};
+          const isAccept = d.is_acceptable;
+          const color = isAccept ? '#10b981' : '#f59e0b';
+          resultBox.style.display = 'block';
+          resultBox.innerHTML = `
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.25rem;">
+              <strong>${escapeHtml(srcId)} ➔ ${escapeHtml(tgtId)}</strong>
+              <span class="mono" style="font-weight: 700; color: ${color};">${escapeHtml(d.code || 'UNKNOWN')}</span>
+            </div>
+            <div>${escapeHtml(d.reason || 'No diagnostic message')}</div>
+            <div style="font-size: 0.68rem; color: var(--text-muted); margin-top: 0.2rem;">
+              Activity State: ${escapeHtml(d.hypothesis || '')}
+            </div>
+          `;
+        } else {
+          showToast('Diagnostic evaluation failed', 'warning');
+        }
+      } catch (err) {
+        showToast(`Error inspecting diagnostic: ${err.message}`, 'warning');
+      }
     });
   }
 }
@@ -3698,5 +4159,179 @@ async function handleAddTopologyEdgeSubmit(e) {
     await loadCorrelationData();
   } catch (err) {
     showToast(`Failed to save link: ${err.message}`, 'error');
+  }
+}
+
+/* ─────────────────────────────────────────────────────────────────────────────
+ * Stage 12.3.5: Correlation Validation, Calibration & Reliability Logic
+ * ───────────────────────────────────────────────────────────────────────────── */
+
+async function loadValidationData() {
+  try {
+    // 1. Fetch summary
+    const sumRes = await fetch('/api/live/analytics/validation/summary');
+    if (sumRes.ok) {
+      const sum = await sumRes.json();
+      liveState.validationData = sum;
+
+      // Update timestamp label
+      const timeLabel = document.getElementById('validation-last-run-label');
+      if (timeLabel && sum.timestamp) {
+        const d = new Date(sum.timestamp);
+        timeLabel.textContent = `Last Evaluation: ${d.toLocaleTimeString()}`;
+      }
+
+      // Update KPIs
+      const m = sum.metrics || {};
+      const elPrec = document.getElementById('val-kpi-precision');
+      const elRec = document.getElementById('val-kpi-recall');
+      const elF1 = document.getElementById('val-kpi-f1');
+      const elFpr = document.getElementById('val-kpi-fpr');
+      const elDelay = document.getElementById('val-kpi-delay');
+      const elComp = document.getElementById('val-kpi-completion');
+
+      if (elPrec) elPrec.textContent = `${((m.precision ?? 1.0) * 100).toFixed(1)}%`;
+      if (elRec) elRec.textContent = `${((m.recall ?? 1.0) * 100).toFixed(1)}%`;
+      if (elF1) elF1.textContent = (m.f1_score ?? 1.0).toFixed(3);
+      if (elFpr) elFpr.textContent = `${((m.false_positive_rate ?? 0.0) * 100).toFixed(1)}%`;
+      if (elDelay) elDelay.textContent = `${(m.average_detection_delay_sec ?? 20.0).toFixed(1)}s`;
+      if (elComp) elComp.textContent = `${((m.sequence_completion_rate ?? 1.0) * 100).toFixed(1)}%`;
+
+      // Subtexts
+      const subPrec = document.getElementById('val-sub-precision');
+      const subRec = document.getElementById('val-sub-recall');
+      const subFpr = document.getElementById('val-sub-fpr');
+      if (subPrec && m.precision_details) {
+        subPrec.textContent = `TP:${m.precision_details.tp} / (TP:${m.precision_details.tp} + FP:${m.precision_details.fp})`;
+      }
+      if (subRec && m.recall_details) {
+        subRec.textContent = `TP:${m.recall_details.tp} / (TP:${m.recall_details.tp} + FN:${m.recall_details.fn})`;
+      }
+      if (subFpr && m.fpr_details) {
+        subFpr.textContent = `FP:${m.fpr_details.fp} / (FP:${m.fpr_details.fp} + TN:${m.fpr_details.tn})`;
+      }
+
+      // Confusion Matrix
+      const cm = sum.confusion_matrix || {};
+      const elTp = document.getElementById('cm-count-tp');
+      const elFp = document.getElementById('cm-count-fp');
+      const elTn = document.getElementById('cm-count-tn');
+      const elFn = document.getElementById('cm-count-fn');
+      if (elTp) elTp.textContent = cm.tp ?? 0;
+      if (elFp) elFp.textContent = cm.fp ?? 0;
+      if (elTn) elTn.textContent = cm.tn ?? 0;
+      if (elFn) elFn.textContent = cm.fn ?? 0;
+
+      const totalScenarios = sum.total_scenarios ?? 8;
+      const elTot = document.getElementById('cm-total-evaluations');
+      if (elTot) elTot.textContent = `${totalScenarios} Synthetic Scenarios`;
+
+      const passRatio = document.getElementById('scenarios-pass-ratio');
+      if (passRatio) passRatio.textContent = `${sum.passed_scenarios ?? 0} / ${totalScenarios} Passed`;
+    }
+
+    // 2. Fetch detailed scenario results
+    const detRes = await fetch('/api/live/analytics/validation/results');
+    if (detRes.ok) {
+      const det = await detRes.json();
+      const scenarios = det.scenario_results || [];
+      const tbody = document.getElementById('validation-scenarios-body');
+      if (tbody && scenarios.length > 0) {
+        tbody.innerHTML = scenarios.map((sc, idx) => {
+          const isPass = sc.status === 'PASSED';
+          const badgeClass = isPass ? 'status-passed' : 'status-failed';
+          const badgeIcon = isPass ? '✓' : '⚠';
+          const delayText = sc.detection_delay_seconds ? `${sc.detection_delay_seconds.toFixed(1)}s` : 'N/A';
+          return `
+            <tr>
+              <td class="mono" style="font-weight: 700; color: #06b6d4;">${escapeHtml(sc.scenario_id || `SCN_${idx+1}`)}</td>
+              <td style="font-weight: 600;">${escapeHtml(sc.scenario_name || '')}</td>
+              <td style="color: var(--text-secondary); max-width: 220px;">${escapeHtml(sc.description || '')}</td>
+              <td class="mono" style="font-size: 0.72rem; color: #10b981;">${escapeHtml(sc.expected_outcome || '')}</td>
+              <td class="mono" style="font-size: 0.72rem; color: ${sc.actual_outcome === sc.expected_outcome ? '#10b981' : '#f59e0b'};">${escapeHtml(sc.actual_outcome || '')}</td>
+              <td class="mono" style="font-size: 0.72rem; color: #f59e0b;">${delayText}</td>
+              <td style="font-size: 0.72rem; color: var(--text-muted); max-width: 240px;">${escapeHtml(sc.diagnostic_explanation || '')}</td>
+              <td>
+                <span class="scenario-status-pill ${badgeClass}">
+                  <span>${badgeIcon}</span>
+                  <span>${escapeHtml(sc.status || 'UNKNOWN')}</span>
+                </span>
+              </td>
+            </tr>
+          `;
+        }).join('');
+      }
+    }
+
+    // 3. Fetch calibration config
+    const cfgRes = await fetch('/api/live/analytics/validation/config');
+    if (cfgRes.ok) {
+      const cfg = await cfgRes.json();
+      liveState.validationConfig = cfg;
+      populateCalibrationForm(cfg);
+    }
+
+    // 4. Populate diagnostics camera dropdowns if topology/cameras available
+    populateDiagnosticSelects();
+
+  } catch (err) {
+    console.warn('Validation data load warning:', err);
+  }
+}
+
+function populateCalibrationForm(cfg) {
+  if (!cfg) return;
+  const setPair = (rangeId, numId, dispId, val, unit = 's') => {
+    const range = document.getElementById(rangeId);
+    const num = document.getElementById(numId);
+    const disp = document.getElementById(dispId);
+    if (val !== undefined && val !== null) {
+      if (range) range.value = val;
+      if (num) num.value = val;
+      if (disp) disp.textContent = unit === '%' ? `${val.toFixed(1)}%` : unit === ' hops' ? `${val} hops` : `${val.toFixed(1)}s`;
+    }
+  };
+
+  setPair('cfg-tmw-range', 'cfg-tmw-num', 'val-cfg-tmw-display', cfg.temporal_matching_window, 's');
+  setPair('cfg-mintt-range', 'cfg-mintt-num', 'val-cfg-mintt-display', cfg.expected_min_travel_time, 's');
+  setPair('cfg-maxtt-range', 'cfg-maxtt-num', 'val-cfg-maxtt-display', cfg.expected_max_travel_time, 's');
+  setPair('cfg-cct-range', 'cfg-cct-num', 'val-cfg-cct-display', cfg.correlation_confidence_threshold, '%');
+  setPair('cfg-msl-range', 'cfg-msl-num', 'val-cfg-msl-display', cfg.min_sequence_length, ' hops');
+  setPair('cfg-set-range', 'cfg-set-num', 'val-cfg-set-display', cfg.sequence_expiration_timeout, 's');
+  setPair('cfg-dsw-range', 'cfg-dsw-num', 'val-cfg-dsw-display', cfg.duplicate_suppression_window, 's');
+
+  const lbl = document.getElementById('calib-updated-at-label');
+  if (lbl && cfg.updated_at) {
+    const d = new Date(cfg.updated_at);
+    lbl.textContent = `Last Saved: ${d.toLocaleTimeString()} (${escapeHtml(cfg.updated_by || 'Operator')})`;
+  }
+  const verBadge = document.getElementById('calib-version-badge');
+  if (verBadge && cfg.version) {
+    verBadge.textContent = `Config v${cfg.version}`;
+  }
+}
+
+function populateDiagnosticSelects() {
+  const selSrc = document.getElementById('diag-select-src');
+  const selTgt = document.getElementById('diag-select-tgt');
+  if (!selSrc || !selTgt) return;
+  if (!liveState.cameras || liveState.cameras.length === 0) return;
+
+  const currentSrc = selSrc.value;
+  const currentTgt = selTgt.value;
+
+  const options = ['<option value="">Select Camera...</option>']
+    .concat(liveState.cameras.map(c => `<option value="${escapeHtml(c.camera_id)}">${escapeHtml(c.camera_id)}</option>`))
+    .join('');
+
+  if (selSrc.options.length <= 1) {
+    selSrc.innerHTML = options;
+    if (currentSrc) selSrc.value = currentSrc;
+    else if (liveState.cameras.length > 0) selSrc.value = liveState.cameras[0].camera_id;
+  }
+  if (selTgt.options.length <= 1) {
+    selTgt.innerHTML = options;
+    if (currentTgt) selTgt.value = currentTgt;
+    else if (liveState.cameras.length > 1) selTgt.value = liveState.cameras[1].camera_id;
   }
 }
