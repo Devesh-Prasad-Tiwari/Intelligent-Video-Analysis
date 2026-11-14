@@ -1434,3 +1434,280 @@ code, pre, .mono {
   background: #000;
 }
 
+/* ─────────────────────────────────────────────────────────────────────────────
+   Stage 12.2 – Real-Time CCTV Streaming & Camera Grid Layouts
+   ───────────────────────────────────────────────────────────────────────────── */
+
+.layout-btn-group {
+  display: inline-flex;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  padding: 2px;
+  gap: 2px;
+}
+
+.layout-btn {
+  background: transparent;
+  border: none;
+  color: var(--text-secondary);
+  padding: 0.35rem 0.65rem;
+  font-size: 0.78rem;
+  font-family: inherit;
+  font-weight: 500;
+  border-radius: calc(var(--radius-sm) - 2px);
+  cursor: pointer;
+  transition: all var(--transition-fast);
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.layout-btn:hover {
+  color: var(--text-primary);
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.layout-btn.active {
+  background: var(--color-cyan);
+  color: #000;
+  font-weight: 600;
+}
+
+/* Dynamic Grid Layouts */
+.camera-grid {
+  display: grid;
+  gap: 1.25rem;
+  width: 100%;
+}
+
+.camera-grid.grid-1 {
+  grid-template-columns: 1fr;
+}
+
+.camera-grid.grid-2 {
+  grid-template-columns: repeat(2, 1fr);
+}
+
+.camera-grid.grid-4 {
+  grid-template-columns: repeat(2, 1fr);
+}
+
+.camera-grid.grid-9 {
+  grid-template-columns: repeat(3, 1fr);
+}
+
+@media (max-width: 900px) {
+  .camera-grid.grid-2,
+  .camera-grid.grid-4,
+  .camera-grid.grid-9 {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Individual Camera Card */
+.camera-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  transition: border-color var(--transition-normal), box-shadow var(--transition-normal);
+  position: relative;
+}
+
+.camera-card.online {
+  border-color: rgba(16, 185, 129, 0.35);
+}
+
+.camera-card.online:hover {
+  border-color: rgba(16, 185, 129, 0.7);
+  box-shadow: 0 4px 20px rgba(16, 185, 129, 0.1);
+}
+
+.camera-card.error {
+  border-color: rgba(239, 68, 68, 0.4);
+}
+
+/* Video Stage & Overlays */
+.camera-video-stage {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  background: #05070a;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.camera-video-stage img.camera-feed {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: #000;
+  display: block;
+}
+
+/* Top & Bottom Video HUD Overlays */
+.camera-hud-top {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  padding: 0.6rem 0.8rem;
+  background: linear-gradient(to bottom, rgba(0, 0, 0, 0.85) 0%, rgba(0, 0, 0, 0) 100%);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  z-index: 5;
+  pointer-events: none;
+}
+
+.camera-hud-top > * {
+  pointer-events: auto;
+}
+
+.camera-hud-bottom {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  padding: 0.5rem 0.8rem;
+  background: linear-gradient(to top, rgba(0, 0, 0, 0.85) 0%, rgba(0, 0, 0, 0) 100%);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  z-index: 5;
+  pointer-events: none;
+}
+
+.camera-hud-bottom > * {
+  pointer-events: auto;
+}
+
+/* Pulsing Live Badge */
+.live-indicator {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.2rem 0.5rem;
+  border-radius: var(--radius-sm);
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  background: rgba(0, 0, 0, 0.6);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+}
+
+.live-indicator.live {
+  color: #10b981;
+  border-color: rgba(16, 185, 129, 0.4);
+}
+
+.live-indicator.demo {
+  color: var(--color-cyan);
+  border-color: rgba(6, 182, 212, 0.4);
+}
+
+.live-indicator.offline {
+  color: var(--text-muted);
+}
+
+.live-indicator.error {
+  color: var(--color-danger);
+  border-color: rgba(239, 68, 68, 0.4);
+}
+
+.live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.live-indicator.live .live-dot,
+.live-indicator.demo .live-dot {
+  animation: live-pulse 1.5s infinite;
+}
+
+@keyframes live-pulse {
+  0% { transform: scale(0.9); opacity: 0.6; }
+  50% { transform: scale(1.3); opacity: 1; box-shadow: 0 0 8px currentColor; }
+  100% { transform: scale(0.9); opacity: 0.6; }
+}
+
+/* Video Stage Placeholder / Offline Box */
+.camera-placeholder {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.6rem;
+  padding: 1.5rem;
+  text-align: center;
+  color: var(--text-secondary);
+  height: 100%;
+  width: 100%;
+}
+
+.camera-placeholder-icon {
+  font-size: 2.2rem;
+  opacity: 0.5;
+}
+
+.camera-placeholder-title {
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.camera-placeholder-msg {
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  max-width: 280px;
+}
+
+/* Fullscreen Modal View */
+.camera-fullscreen-modal {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.94);
+  backdrop-filter: blur(8px);
+  z-index: 1000;
+  display: flex;
+  flex-direction: column;
+}
+
+.camera-fullscreen-header {
+  padding: 0.75rem 1.5rem;
+  background: rgba(10, 15, 26, 0.95);
+  border-bottom: 1px solid var(--border-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.camera-fullscreen-body {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+  overflow: hidden;
+}
+
+.camera-fullscreen-body img {
+  width: 100%;
+  height: 100%;
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.8);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+}
+
+

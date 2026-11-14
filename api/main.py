@@ -54,6 +54,7 @@ from api.camera_manager import (
     CameraUpdateRequest,
     mask_stream_url,
     validate_camera_id,
+    validate_demo_video_path,
 )
 
 log = logging.getLogger(__name__)
@@ -1326,6 +1327,153 @@ def get_camera_stream_status(camera_id: str):
     if not st:
         raise HTTPException(status_code=404, detail=f"Camera '{valid_cid}' not found.")
     return st
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Real-Time CCTV Streaming & Simulated Demo Feeds (Stage 12.2)
+# ─────────────────────────────────────────────────────────────────────────────
+
+class DemoCameraRegisterRequest(BaseModel):
+    camera_id: str = Field(..., description="Unique alphanumeric identifier (e.g. DEMO_CAM_01)")
+    camera_name: str = Field(..., min_length=1, max_length=100, description="Human-readable camera label")
+    video_path: Optional[str] = Field(None, description="Path to video file within data/")
+    video_id: Optional[str] = Field(None, description="Video ID from held-out test split (e.g. v00001)")
+    location_description: Optional[str] = Field(None, max_length=250, description="Location description")
+    auto_connect: bool = Field(True, description="Whether to immediately connect and start stream")
+
+
+@api_router.get("/live/cameras/{camera_id}/stream")
+def stream_camera_mjpeg(camera_id: str):
+    """
+    Stream live CCTV video as multipart/x-mixed-replace MJPEG.
+    Thread-safe latest-frame distribution supports multiple concurrent browser viewers.
+    """
+    try:
+        valid_cid = validate_camera_id(camera_id)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    cam = camera_stream_manager.repository.get_camera(valid_cid)
+    if not cam:
+        raise HTTPException(status_code=404, detail=f"Camera '{valid_cid}' not found in registry.")
+
+    worker = camera_stream_manager.get_stream_worker(valid_cid)
+    # If not connected or in error, initiate connection automatically
+    if not worker or worker.status not in ("connected", "connecting"):
+        camera_stream_manager.connect_camera(valid_cid)
+        worker = camera_stream_manager.get_stream_worker(valid_cid)
+
+    if not worker:
+        raise HTTPException(status_code=503, detail=f"Camera '{valid_cid}' stream worker unavailable.")
+
+    return StreamingResponse(
+        worker.iter_mjpeg_frames(target_fps=25.0),
+        media_type="multipart/x-mixed-replace; boundary=frame",
+        headers={
+            "Cache-Control": "no-cache, no-store, must-revalidate",
+            "Pragma": "no-cache",
+            "Expires": "0",
+            "Connection": "keep-alive",
+        },
+    )
+
+
+@api_router.post("/live/cameras/{camera_id}/pause")
+def pause_camera_stream(camera_id: str):
+    """Pause playback on a simulated CCTV camera stream."""
+    try:
+        valid_cid = validate_camera_id(camera_id)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    try:
+        return camera_stream_manager.pause_camera(valid_cid)
+    except KeyError:
+        raise HTTPException(status_code=404, detail=f"Camera '{valid_cid}' is not actively streaming.")
+
+
+@api_router.post("/live/cameras/{camera_id}/resume")
+def resume_camera_stream(camera_id: str):
+    """Resume playback on a paused CCTV camera stream."""
+    try:
+        valid_cid = validate_camera_id(camera_id)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    try:
+        return camera_stream_manager.resume_camera(valid_cid)
+    except KeyError:
+        raise HTTPException(status_code=404, detail=f"Camera '{valid_cid}' is not actively streaming.")
+
+
+@api_router.post("/live/cameras/demo", status_code=201)
+def register_demo_camera(req: DemoCameraRegisterRequest):
+    """Register and optionally connect a simulated live CCTV camera using held-out surveillance video."""
+    try:
+        valid_cid = validate_camera_id(req.camera_id)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    resolved_path: Optional[str] = None
+    if req.video_id and not state.manifest_df.empty:
+        if req.video_id in state.manifest_df.index:
+            resolved_path = str(state.manifest_df.loc[req.video_id, "path"])
+        else:
+            raise HTTPException(status_code=404, detail=f"Video ID '{req.video_id}' not found in manifest.")
+    elif req.video_path:
+        resolved_path = req.video_path
+    else:
+        # Default to first available test video
+        if not state.manifest_df.empty:
+            test_vids = state.manifest_df[state.manifest_df["split"] == "test"]
+            if not test_vids.empty:
+                resolved_path = str(test_vids.iloc[0]["path"])
+
+    if not resolved_path:
+        raise HTTPException(status_code=400, detail="No video file or video_id specified for simulated camera.")
+
+    try:
+        valid_path = validate_demo_video_path(resolved_path)
+    except (ValueError, FileNotFoundError) as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    # Check if already exists; if so, update
+    existing = camera_stream_manager.repository.get_camera(valid_cid)
+    if existing:
+        camera_stream_manager.repository.update_camera(
+            valid_cid,
+            CameraUpdateRequest(
+                camera_name=req.camera_name,
+                rtsp_url=valid_path,
+                location_description=req.location_description,
+                is_demo=True,
+            ),
+        )
+        saved = camera_stream_manager.repository.get_camera(valid_cid)
+    else:
+        saved = camera_stream_manager.repository.add_camera(
+            CameraRegisterRequest(
+                camera_id=valid_cid,
+                camera_name=req.camera_name,
+                rtsp_url=valid_path,
+                location_description=req.location_description,
+                is_demo=True,
+            )
+        )
+
+    # Auto connect if requested
+    if req.auto_connect:
+        camera_stream_manager.connect_camera(valid_cid)
+
+    saved_copy = dict(saved)
+    saved_copy["is_demo"] = bool(saved_copy.get("is_demo", 0))
+    saved_copy["rtsp_url"] = mask_stream_url(saved_copy["rtsp_url"])
+    return {
+        "status": "success",
+        "message": f"Demo camera '{valid_cid}' registered and configured.",
+        "camera": saved_copy,
+    }
+
 
 
 # ─────────────────────────────────────────────────────────────────────────────

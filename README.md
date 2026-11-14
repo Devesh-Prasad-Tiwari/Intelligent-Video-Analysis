@@ -324,6 +324,81 @@ Stage 12.1 introduces enterprise CCTV and IP stream lifecycle management using O
 
 ---
 
+## Stage 12 — Live Surveillance Camera Management & Real-Time CCTV Streaming
+
+Stage 12 introduces real-time CCTV operations and live surveillance monitoring integrated into the modern web UI.
+
+### Architecture
+
+```
+                       ┌────────────────────────┐
+                       │  CCTV Stream Manager   │
+                       └───────────┬────────────┘
+                                   │
+               ┌───────────────────┴───────────────────┐
+               ▼                                       ▼
+    [ Physical RTSP Camera ]               [ Simulated CCTV Feed ]
+    rtsp://admin:pass@ip:554/h264          data/raw/**/*.mp4 (read-only)
+               │                                       │
+               ▼                                       ▼
+  Independent CameraStreamWorker          Independent CameraStreamWorker
+    - OpenCV VideoCapture handle           - Seamless EOF looping
+    - Thread-safe latest-frame cache       - Target FPS pacing & pause/resume
+    - Single JPEG encode per frame         - Path traversal protection
+    - Reconnection backoff                 - Single JPEG encode per frame
+               │                                       │
+               └───────────────────┬───────────────────┘
+                                   │
+                      Condition Variable (Notify)
+                                   │
+             ┌─────────────────────┼─────────────────────┐
+             ▼                     ▼                     ▼
+      Browser Viewer 1      Browser Viewer 2      Fullscreen Viewer
+     (MJPEG stream chunk)  (MJPEG stream chunk)  (MJPEG stream chunk)
+```
+
+### Key Capabilities
+
+1. **Thread-Safe Decoupled Frame Distribution**:
+   - `CameraStreamWorker` threads decode and encode each incoming frame to JPEG once.
+   - Multiple browser viewers consume the latest frame via `GET /api/live/cameras/{camera_id}/stream` (HTTP `multipart/x-mixed-replace; boundary=frame`) without opening duplicate RTSP sockets or blocking acquisition.
+2. **Simulated CCTV Demo Feeds**:
+   - Allows held-out surveillance video files from `data/` to stream as continuously looping live CCTV cameras.
+   - Supports `POST /api/live/cameras/{id}/pause` and `POST /api/live/cameras/{id}/resume`.
+   - Strictly restricted to project `data/` directory to prevent path traversal attacks.
+3. **Multi-Camera Grid Layouts**:
+   - 1-Cam focus layout, 2-Cam (1x2), 4-Cam (2x2 grid), and 9-Cam (3x3 grid) responsive layouts.
+   - High-contrast HUD overlays: Pulsing Live indicator, camera ID, actual calculated FPS, resolution, and location.
+4. **Fullscreen Monitoring**:
+   - Expand any camera to full viewport overlay with live telemetry HUD and Escape key dismissal.
+5. **Security & Credential Protection**:
+   - RTSP passwords in stream URLs are automatically masked (`rtsp://admin:****@host:554/live`) across all API responses, database queries, and UI displays.
+
+### Endpoints
+
+| Method | Endpoint | Description |
+|---|---|---|
+| `GET` | `/api/live/cameras` | List registered cameras with masked URLs and live telemetry |
+| `POST` | `/api/live/cameras` | Register a new RTSP / IP camera |
+| `PUT` | `/api/live/cameras/{camera_id}` | Update camera configuration |
+| `DELETE` | `/api/live/cameras/{camera_id}` | Disconnect and delete camera from registry |
+| `POST` | `/api/live/cameras/{camera_id}/connect` | Start worker thread & connect stream |
+| `POST` | `/api/live/cameras/{camera_id}/disconnect` | Safely disconnect stream & release capture handle |
+| `GET` | `/api/live/cameras/{camera_id}/status` | Get real-time connection status & telemetry |
+| `GET` | `/api/live/cameras/{camera_id}/stream` | Stream live multipart/x-mixed-replace MJPEG feed |
+| `POST` | `/api/live/cameras/{camera_id}/pause` | Pause simulated CCTV playback |
+| `POST` | `/api/live/cameras/{camera_id}/resume` | Resume simulated CCTV playback |
+| `POST` | `/api/live/cameras/demo` | Quick-register and connect simulated CCTV camera |
+
+### Testing
+
+Run camera management and streaming test suites:
+```powershell
+python -m pytest tests/test_camera_management.py tests/test_streaming.py -v
+```
+
+---
+
 ## Citation
 
 ```
