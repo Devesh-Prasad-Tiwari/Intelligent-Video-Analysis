@@ -914,6 +914,163 @@ export async function renderLivePage(container) {
       </div>
     </section>
 
+    <!-- Stage 12.3.8: ROI-Aware Anomaly Intelligence & Spatial Event Localization Section -->
+    <section class="roi-anomaly-section" id="section-roi-anomalies">
+      <div class="roi-anomaly-header">
+        <div class="roi-anomaly-title">
+          <span>🎯</span>
+          <span>ROI-Aware Anomaly Intelligence & Spatial Event Localization</span>
+          <span class="synthetic-pill" style="background: rgba(6, 182, 212, 0.15); color: #06b6d4; border-color: rgba(6, 182, 212, 0.35);">
+            Stage 12.3.8 Adaptive Spatial Engine
+          </span>
+        </div>
+        <div style="display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap;">
+          <button id="btn-run-roi-val-suite" class="btn-primary" style="padding: 0.35rem 0.85rem; font-size: 0.78rem;" title="Execute the 10 controlled synthetic validation scenarios">
+            <span>🧪</span> Run 10-Scenario Synthetic Validation
+          </button>
+          <button id="btn-refresh-roi-anomalies" class="filter-btn" style="padding: 0.35rem 0.75rem; font-size: 0.78rem;" title="Refresh ROI anomaly telemetry">
+            <span>🔄</span> Refresh
+          </button>
+        </div>
+      </div>
+
+      <!-- 8 KPI Cards -->
+      <div class="roi-anom-kpi-grid" id="roi-anom-kpis">
+        <div class="roi-anom-kpi-card">
+          <span class="roi-anom-kpi-label">Monitored ROIs</span>
+          <div class="roi-anom-kpi-val">
+            <span id="roi-kpi-monitored" style="color: #10b981;">0</span>
+            <span style="font-size: 0.72rem; color: var(--text-muted);">active</span>
+          </div>
+          <span class="roi-anom-kpi-subtext" id="roi-sub-excluded">0 excluded zones</span>
+        </div>
+        <div class="roi-anom-kpi-card">
+          <span class="roi-anom-kpi-label">Active Motion Feeds</span>
+          <div class="roi-anom-kpi-val">
+            <span id="roi-kpi-active" style="color: #06b6d4;">0</span>
+            <span style="font-size: 0.72rem; color: var(--text-muted);">/ 9</span>
+          </div>
+          <span class="roi-anom-kpi-subtext">Real-time telemetry</span>
+        </div>
+        <div class="roi-anom-kpi-card">
+          <span class="roi-anom-kpi-label">Active Anomalies</span>
+          <div class="roi-anom-kpi-val">
+            <span id="roi-kpi-anomalies" style="color: #f59e0b;">0</span>
+            <span style="font-size: 0.72rem; color: var(--text-muted);">zones</span>
+          </div>
+          <span class="roi-anom-kpi-subtext">Sustained deviations</span>
+        </div>
+        <div class="roi-anom-kpi-card">
+          <span class="roi-anom-kpi-label">Recovered Events</span>
+          <div class="roi-anom-kpi-val">
+            <span id="roi-kpi-recovered" style="color: #10b981;">0</span>
+          </div>
+          <span class="roi-anom-kpi-subtext">Normal kinetic return</span>
+        </div>
+        <div class="roi-anom-kpi-card">
+          <span class="roi-anom-kpi-label">High Priority Dev.</span>
+          <div class="roi-anom-kpi-val">
+            <span id="roi-kpi-highpri" style="color: #f97316;">0</span>
+          </div>
+          <span class="roi-anom-kpi-subtext">Critical sector activity</span>
+        </div>
+        <div class="roi-anom-kpi-card">
+          <span class="roi-anom-kpi-label">Avg ROI Energy</span>
+          <div class="roi-anom-kpi-val">
+            <span id="roi-kpi-energy" style="color: var(--color-cyan);">0.0</span>
+            <span style="font-size: 0.72rem; color: var(--text-muted);">/ 100</span>
+          </div>
+          <span class="roi-anom-kpi-subtext">Spatial motion index</span>
+        </div>
+        <div class="roi-anom-kpi-card">
+          <span class="roi-anom-kpi-label">Baselines Ready</span>
+          <div class="roi-anom-kpi-val">
+            <span id="roi-kpi-baselines" style="color: #10b981;">0</span>
+            <span style="font-size: 0.72rem; color: var(--text-muted);">ready</span>
+          </div>
+          <span class="roi-anom-kpi-subtext" id="roi-sub-learning">0 learning</span>
+        </div>
+        <div class="roi-anom-kpi-card">
+          <span class="roi-anom-kpi-label">ROI Sequences</span>
+          <div class="roi-anom-kpi-val">
+            <span id="roi-kpi-sequences" style="color: #06b6d4;">0</span>
+          </div>
+          <span class="roi-anom-kpi-subtext">Multi-camera handovers</span>
+        </div>
+      </div>
+
+      <!-- Synthetic Validation Benchmark Results Banner -->
+      <div id="roi-val-suite-banner" class="synthetic-disclaimer-banner" style="display: none;">
+        <span style="font-size: 1.1rem;">🧪</span>
+        <div style="flex: 1;">
+          <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.5rem;">
+            <strong id="roi-val-banner-title">Synthetic ROI Validation Suite: 10/10 Passed</strong>
+            <span id="roi-val-banner-metrics" class="mono" style="font-size: 0.74rem; color: #10b981;">
+              Precision: 100% • Recall: 100% • Suppression: 100%
+            </span>
+          </div>
+          <div id="roi-val-banner-desc" style="font-size: 0.72rem; color: var(--text-secondary); margin-top: 0.25rem;">
+            Synthetic benchmarks verify mathematical and temporal algorithms against controlled reference stimuli. Does NOT represent field surveillance operational performance.
+          </div>
+        </div>
+      </div>
+
+      <!-- 2-Column Responsive Layout -->
+      <div class="roi-anom-content-grid">
+        <!-- Left Column: Per-Camera ROI Baseline & Deviation Inspector -->
+        <div style="display: flex; flex-direction: column; gap: 0.75rem;">
+          <div style="display: flex; justify-content: space-between; align-items: center;">
+            <span style="font-size: 0.85rem; font-weight: 700; color: var(--text-primary); display: flex; align-items: center; gap: 0.4rem;">
+              <span>📊</span> Per-Camera ROI Anomaly & Deviation Meters
+            </span>
+            <span style="font-size: 0.72rem; color: var(--text-muted);" class="mono">
+              Robust Z = (x - Median) / (1.4826 · MAD)
+            </span>
+          </div>
+          <div id="roi-camera-anom-grid" style="display: flex; flex-direction: column; gap: 0.75rem; max-height: 480px; overflow-y: auto;">
+            <div style="text-align: center; color: var(--text-muted); font-size: 0.75rem; padding: 2rem;">Loading ROI baselines...</div>
+          </div>
+        </div>
+
+        <!-- Right Column: Persistent ROI Anomaly Event Log -->
+        <div style="display: flex; flex-direction: column; gap: 0.75rem;">
+          <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.5rem;">
+            <span style="font-size: 0.85rem; font-weight: 700; color: var(--text-primary); display: flex; align-items: center; gap: 0.4rem;">
+              <span>🚨</span> Spatial Anomaly Event History
+            </span>
+            <div class="roi-event-filter-strip" id="roi-event-filter-strip">
+              <button class="roi-event-filter-pill active" data-filter="ALL">All</button>
+              <button class="roi-event-filter-pill" data-filter="ACTIVE">Active</button>
+              <button class="roi-event-filter-pill" data-filter="RECOVERED">Recovered</button>
+              <button class="roi-event-filter-pill" data-filter="ACKNOWLEDGED">Acked</button>
+              <button class="roi-event-filter-pill" data-filter="HIGH_PRIORITY">High Priority</button>
+            </div>
+          </div>
+
+          <div class="roi-event-table-container">
+            <table class="roi-event-table" aria-label="ROI Anomaly Event Stream">
+              <thead>
+                <tr>
+                  <th>Time</th>
+                  <th>Camera</th>
+                  <th>Region / Type</th>
+                  <th>Peak</th>
+                  <th>Robust Z</th>
+                  <th>Status</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody id="roi-events-tbody">
+                <tr>
+                  <td colspan="7" style="text-align: center; color: var(--text-muted); padding: 2rem;">No ROI anomaly events recorded yet.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
     <!-- Surveillance Grid Section -->
     <section style="margin-top: 1.5rem;">
       <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.85rem;">
@@ -1430,6 +1587,94 @@ export async function renderLivePage(container) {
       </div>
     </div>
 
+    <!-- Stage 12.3.8: ROI Event Inspector & Acknowledgement Modal -->
+    <div id="roi-event-inspect-modal" class="modal-backdrop" style="display: none;">
+      <div class="roi-inspect-modal-card">
+        <div class="modal-header">
+          <div style="display: flex; align-items: center; gap: 0.6rem;">
+            <span style="font-size: 1.25rem;">🔍</span>
+            <div>
+              <h3 style="margin: 0; font-size: 1.05rem; color: var(--text-primary);">ROI Anomaly Event Inspector</h3>
+              <span id="inspect-modal-event-id" class="mono" style="font-size: 0.72rem; color: var(--color-cyan);">EVENT_ID</span>
+            </div>
+          </div>
+          <button class="toast-close" id="btn-close-inspect-modal" aria-label="Close modal">&times;</button>
+        </div>
+
+        <div style="display: flex; flex-direction: column; gap: 0.85rem;">
+          <!-- Event Attributes Grid -->
+          <div style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 0.6rem; background: var(--bg-base); padding: 0.75rem; border-radius: var(--radius-sm); border: 1px solid var(--border-subtle);">
+            <div>
+              <span style="font-size: 0.7rem; color: var(--text-muted);">Camera Feed:</span>
+              <div id="inspect-modal-cam" class="mono" style="font-weight: 700; color: var(--text-primary);">--</div>
+            </div>
+            <div>
+              <span style="font-size: 0.7rem; color: var(--text-muted);">Region of Interest:</span>
+              <div id="inspect-modal-roi" style="font-weight: 700; color: var(--text-primary);">--</div>
+            </div>
+            <div>
+              <span style="font-size: 0.7rem; color: var(--text-muted);">Region Classification:</span>
+              <div id="inspect-modal-type" style="font-weight: 600;">--</div>
+            </div>
+            <div>
+              <span style="font-size: 0.7rem; color: var(--text-muted);">Current Status:</span>
+              <div id="inspect-modal-status">--</div>
+            </div>
+            <div>
+              <span style="font-size: 0.7rem; color: var(--text-muted);">Start Time:</span>
+              <div id="inspect-modal-start" class="mono" style="font-size: 0.72rem;">--</div>
+            </div>
+            <div>
+              <span style="font-size: 0.7rem; color: var(--text-muted);">Duration:</span>
+              <div id="inspect-modal-duration" class="mono" style="font-size: 0.72rem;">0.0s</div>
+            </div>
+            <div>
+              <span style="font-size: 0.7rem; color: var(--text-muted);">Peak Motion Energy:</span>
+              <div id="inspect-modal-peak" class="mono" style="font-weight: 700; color: #f59e0b;">0.0 / 100</div>
+            </div>
+            <div>
+              <span style="font-size: 0.7rem; color: var(--text-muted);">Robust Z-Score:</span>
+              <div id="inspect-modal-zscore" class="mono" style="font-weight: 700; color: #10b981;">0.00</div>
+            </div>
+          </div>
+
+          <!-- Scientific & Operational Explanation -->
+          <div style="background: var(--bg-base); padding: 0.75rem; border-radius: var(--radius-sm); border: 1px solid var(--border-subtle);">
+            <span style="font-size: 0.7rem; font-weight: 700; color: var(--text-secondary); display: block; margin-bottom: 0.25rem;">
+              Operator Context & Scientific Explanation:
+            </span>
+            <p id="inspect-modal-explanation" style="font-size: 0.75rem; color: var(--text-primary); margin: 0; line-height: 1.45;">
+              --
+            </p>
+          </div>
+
+          <!-- Operator Acknowledgement Section -->
+          <div id="inspect-modal-ack-section" style="border-top: 1px solid var(--border-subtle); padding-top: 0.75rem; display: flex; flex-direction: column; gap: 0.5rem;">
+            <span style="font-size: 0.78rem; font-weight: 700; color: var(--color-cyan);">Operator Review & Acknowledgement</span>
+            <div id="inspect-ack-existing" style="display: none; background: rgba(6, 182, 212, 0.1); border: 1px solid rgba(6, 182, 212, 0.3); border-radius: var(--radius-sm); padding: 0.5rem 0.75rem; font-size: 0.75rem;">
+              <span style="color: #06b6d4; font-weight: 600;">✓ Acknowledged</span> by <span id="inspect-ack-by" class="mono" style="font-weight: 700;"></span>:
+              <div id="inspect-ack-note" style="color: var(--text-primary); margin-top: 0.2rem; font-style: italic;"></div>
+            </div>
+            <form id="inspect-ack-form" style="display: flex; flex-direction: column; gap: 0.5rem;">
+              <div>
+                <label style="font-size: 0.72rem; color: var(--text-secondary);">Operator Name / Call-Sign:</label>
+                <input type="text" id="inspect-input-operator" class="input-field" placeholder="e.g. Officer Ramirez" required style="font-size: 0.75rem; padding: 0.3rem 0.5rem;">
+              </div>
+              <div>
+                <label style="font-size: 0.72rem; color: var(--text-secondary);">Verification Notes:</label>
+                <input type="text" id="inspect-input-note" class="input-field" placeholder="e.g. Verified harmless maintenance crew; sector cleared" required style="font-size: 0.75rem; padding: 0.3rem 0.5rem;">
+              </div>
+              <div style="display: flex; justify-content: flex-end; gap: 0.5rem; margin-top: 0.25rem;">
+                <button type="submit" id="btn-submit-ack" class="btn-primary" style="padding: 0.35rem 0.85rem; font-size: 0.78rem;">
+                  <span>✓</span> Acknowledge Event
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      </div>
+    </div>
+
   `;
 
   // Attach event handlers
@@ -1928,6 +2173,32 @@ function setupLivePageEvents(container) {
   if (roiFormCreate) {
     roiFormCreate.addEventListener('submit', handleSaveRoiSubmit);
   }
+
+  // Stage 12.3.8 ROI Anomaly Intelligence Handlers
+  const btnRunRoiVal = container.querySelector('#btn-run-roi-val-suite');
+  const btnRefreshRoiAnom = container.querySelector('#btn-refresh-roi-anomalies');
+  const btnCloseInspect = container.querySelector('#btn-close-inspect-modal');
+  const formInspectAck = container.querySelector('#inspect-ack-form');
+  const roiFilterStrip = container.querySelector('#roi-event-filter-strip');
+
+  if (btnRunRoiVal) btnRunRoiVal.addEventListener('click', handleRunRoiValidationSuite);
+  if (btnRefreshRoiAnom) btnRefreshRoiAnom.addEventListener('click', loadRoiAnomalyDashboard);
+  if (btnCloseInspect) btnCloseInspect.addEventListener('click', closeInspectModal);
+  if (formInspectAck) formInspectAck.addEventListener('submit', handleAcknowledgeRoiEventSubmit);
+
+  if (roiFilterStrip) {
+    roiFilterStrip.querySelectorAll('.roi-event-filter-pill').forEach((pill) => {
+      pill.addEventListener('click', () => {
+        roiFilterStrip.querySelectorAll('.roi-event-filter-pill').forEach((p) => p.classList.remove('active'));
+        pill.classList.add('active');
+        currentRoiEventFilter = pill.getAttribute('data-filter') || 'ALL';
+        loadRoiEventsTable(currentRoiEventFilter);
+      });
+    });
+  }
+
+  // Initial load of ROI Anomaly Dashboard
+  loadRoiAnomalyDashboard();
 }
 
 function handleGlobalKeyDown(e) {
@@ -1940,6 +2211,7 @@ function handleGlobalKeyDown(e) {
     closeCameraAnalyticsModal();
     closeTopologyModal();
     closeRoiModal();
+    closeInspectModal();
   }
 }
 
@@ -3275,6 +3547,9 @@ async function loadAnalyticsData() {
     if (liveState.detailedModalCameraId) {
       await updateDetailedModalData(liveState.detailedModalCameraId);
     }
+
+    // Stage 12.3.8: Refresh ROI Anomaly Dashboard
+    await loadRoiAnomalyDashboard();
   } catch (err) {
     console.debug('Analytics poll note:', err);
   }
@@ -5357,3 +5632,434 @@ async function pollRoiAnalytics(cid) {
   } catch (_) {}
 }
 
+
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Stage 12.3.8: ROI Anomaly Intelligence & Spatial Event Localization Handlers
+// ─────────────────────────────────────────────────────────────────────────────
+
+let currentRoiEventFilter = 'ALL';
+let inspectModalEventId = null;
+
+async function loadRoiAnomalyDashboard() {
+  try {
+    const [sumRes, seqRes] = await Promise.all([
+      fetch('/api/live/analytics/roi-anomalies/summary'),
+      fetch('/api/live/analytics/roi-correlation/summary').catch(() => null),
+    ]);
+
+    if (sumRes.ok) {
+      const sum = await sumRes.json();
+      const elMon = document.getElementById('roi-kpi-monitored');
+      const elSubExc = document.getElementById('roi-sub-excluded');
+      const elAct = document.getElementById('roi-kpi-active');
+      const elAnom = document.getElementById('roi-kpi-anomalies');
+      const elRec = document.getElementById('roi-kpi-recovered');
+      const elHigh = document.getElementById('roi-kpi-highpri');
+      const elEn = document.getElementById('roi-kpi-energy');
+      const elBase = document.getElementById('roi-kpi-baselines');
+      const elSubLrn = document.getElementById('roi-sub-learning');
+
+      if (elMon) elMon.textContent = sum.total_monitored_rois ?? 0;
+      if (elSubExc) elSubExc.textContent = `${sum.total_excluded_rois ?? 0} excluded zones`;
+      if (elAct) elAct.textContent = liveState.systemSummary?.active_motion_camera_count ?? 0;
+      if (elAnom) elAnom.textContent = sum.active_sustained_anomalies ?? 0;
+      if (elRec) elRec.textContent = sum.recovered_events ?? 0;
+      if (elHigh) elHigh.textContent = sum.high_deviations ?? 0;
+      if (elEn) elEn.textContent = (liveState.systemSummary?.average_system_motion_energy || 0).toFixed(1);
+      if (elBase) elBase.textContent = sum.baselines_ready ?? 0;
+      if (elSubLrn) elSubLrn.textContent = `${sum.baselines_learning ?? 0} learning`;
+    }
+
+    if (seqRes && seqRes.ok) {
+      const seqData = await seqRes.json();
+      const elSeq = document.getElementById('roi-kpi-sequences');
+      if (elSeq) elSeq.textContent = seqData.completed_roi_sequences ?? seqData.total_correlation_events ?? 0;
+    }
+
+    await loadRoiCameraMeters();
+    await loadRoiEventsTable(currentRoiEventFilter);
+  } catch (err) {
+    console.debug('ROI anomaly dashboard update note:', err);
+  }
+}
+
+async function loadRoiCameraMeters() {
+  const container = document.getElementById('roi-camera-anom-grid');
+  if (!container) return;
+
+  const cameras = liveState.cameras || [];
+  if (cameras.length === 0) {
+    container.innerHTML = '<div style="text-align: center; color: var(--text-muted); font-size: 0.75rem; padding: 2rem;">No cameras available.</div>';
+    return;
+  }
+
+  let cardsHtml = '';
+  let totalRoisFound = 0;
+
+  for (const cam of cameras) {
+    try {
+      const roiRes = await fetch(`/api/live/cameras/${encodeURIComponent(cam.camera_id)}/rois`);
+      if (!roiRes.ok) continue;
+      const roiData = await roiRes.json();
+      const rois = roiData.rois || [];
+      if (rois.length === 0) continue;
+
+      totalRoisFound += rois.length;
+      let roisHtml = '';
+
+      for (const r of rois) {
+        const [blRes, anomRes] = await Promise.all([
+          fetch(`/api/live/cameras/${encodeURIComponent(cam.camera_id)}/rois/${encodeURIComponent(r.roi_id)}/baseline`).catch(() => null),
+          fetch(`/api/live/cameras/${encodeURIComponent(cam.camera_id)}/rois/${encodeURIComponent(r.roi_id)}/anomaly`).catch(() => null),
+        ]);
+
+        const bl = (blRes && blRes.ok) ? await blRes.json() : null;
+        const anom = (anomRes && anomRes.ok) ? await anomRes.json() : null;
+
+        const curEnergy = anom ? anom.raw_energy : (bl ? bl.current_motion_energy : 0.0);
+        const median = bl ? bl.rolling_median : 0.0;
+        const mad = bl ? bl.mad : 0.0;
+        const zscore = anom ? anom.robust_z_score : 0.0;
+        const anomLevel = anom ? anom.anomaly_level : 'NORMAL';
+
+        let badgeClass = 'roi-level-normal';
+        let badgeText = 'NORMAL';
+        if (r.region_type === 'EXCLUDED') {
+          badgeClass = 'roi-level-suppressed';
+          badgeText = 'EXCLUDED';
+        } else if (anomLevel === 'HIGH_DEVIATION') {
+          badgeClass = 'roi-level-high';
+          badgeText = 'HIGH DEV';
+        } else if (anomLevel === 'MODERATE_DEVIATION') {
+          badgeClass = 'roi-level-moderate';
+          badgeText = 'MODERATE';
+        } else if (anomLevel === 'LOW_DEVIATION') {
+          badgeClass = 'roi-level-low';
+          badgeText = 'LOW DEV';
+        } else if (anomLevel === 'INSUFFICIENT_DATA') {
+          badgeClass = 'roi-level-suppressed';
+          badgeText = 'LEARNING';
+        }
+
+        const typeBadgeClass = r.region_type === 'EXCLUDED' ? 'roi-badge-excluded' :
+                               r.region_type === 'HIGH_PRIORITY' ? 'roi-badge-high' :
+                               r.region_type === 'LOW_PRIORITY' ? 'roi-badge-low' : 'roi-badge-monitored';
+
+        const fillWidth = Math.min(100, Math.max(0, curEnergy));
+        const fillColor = (badgeClass === 'roi-level-high' || badgeClass === 'roi-level-moderate') ? '#f59e0b' : '#10b981';
+
+        roisHtml += `
+          <div class="roi-cam-roi-row">
+            <div style="display: flex; justify-content: space-between; align-items: center; gap: 0.4rem;">
+              <div style="display: flex; align-items: center; gap: 0.35rem;">
+                <span class="roi-badge-pill ${typeBadgeClass}">${escapeHtml(r.region_type)}</span>
+                <span style="font-size: 0.76rem; font-weight: 700; color: var(--text-primary);">${escapeHtml(r.name)}</span>
+              </div>
+              <div style="display: flex; align-items: center; gap: 0.35rem;">
+                <span class="roi-level-badge ${badgeClass}">${badgeText}</span>
+                <button type="button" class="filter-btn btn-reset-roi-bl" data-cam="${escapeHtml(cam.camera_id)}" data-roi="${escapeHtml(r.roi_id)}" title="Reset baseline for this ROI" style="padding: 0.1rem 0.35rem; font-size: 0.62rem; color: var(--color-cyan); border-color: rgba(6, 182, 212, 0.3);">
+                  ↺ Reset
+                </button>
+              </div>
+            </div>
+
+            <div style="display: flex; justify-content: space-between; align-items: center; font-size: 0.68rem; color: var(--text-muted); font-family: var(--font-mono);">
+              <span>Energy: <strong style="color: ${fillColor};">${curEnergy.toFixed(1)}</strong></span>
+              <span>Median: ${median.toFixed(1)} (MAD: ${mad.toFixed(1)})</span>
+              <span>Robust Z: <strong style="color: ${zscore >= 3.0 ? '#f59e0b' : '#10b981'};">${zscore.toFixed(2)}</strong></span>
+            </div>
+
+            <div class="roi-dev-meter-bg">
+              <div class="roi-dev-meter-fill" style="width: ${fillWidth}%; background: ${fillColor};"></div>
+            </div>
+          </div>
+        `;
+      }
+
+      cardsHtml += `
+        <div class="roi-cam-card" id="roi-card-cam-${escapeHtml(cam.camera_id)}">
+          <div class="roi-cam-card-header">
+            <div style="display: flex; align-items: center; gap: 0.4rem;">
+              <span class="mono camera-id-pill">${escapeHtml(cam.camera_id)}</span>
+              <span style="font-size: 0.78rem; font-weight: 700; color: var(--text-primary);">${escapeHtml(cam.camera_name || cam.camera_id)}</span>
+            </div>
+            <span class="mono" style="font-size: 0.68rem; color: var(--text-muted);">${rois.length} ROIs</span>
+          </div>
+          <div class="roi-cam-roi-list">
+            ${roisHtml}
+          </div>
+        </div>
+      `;
+    } catch (_) {}
+  }
+
+  if (totalRoisFound === 0) {
+    container.innerHTML = `
+      <div style="text-align: center; color: var(--text-muted); font-size: 0.75rem; padding: 2.5rem 1rem; background: var(--bg-surface); border-radius: var(--radius-md); border: 1px dashed var(--border-subtle);">
+        <div style="font-size: 1.8rem; margin-bottom: 0.4rem;">📐</div>
+        <div style="color: var(--text-primary); font-weight: 600; margin-bottom: 0.25rem;">No Spatial ROIs Configured</div>
+        Click <strong>📐</strong> on any camera card above to define perimeter gates, watchtower zones, or foliage exclusion zones.
+      </div>
+    `;
+    return;
+  }
+
+  container.innerHTML = cardsHtml;
+
+  container.querySelectorAll('.btn-reset-roi-bl').forEach((btn) => {
+    btn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      const camId = btn.getAttribute('data-cam');
+      const roiId = btn.getAttribute('data-roi');
+      if (!camId || !roiId) return;
+      try {
+        const res = await fetch(`/api/live/cameras/${encodeURIComponent(camId)}/rois/${encodeURIComponent(roiId)}/baseline/reset`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ reset_reason: 'Operator manual recalibration' }),
+        });
+        if (res.ok) {
+          showToast(`Baseline reset for ROI '${roiId}'`, 'info');
+          await loadRoiAnomalyDashboard();
+        }
+      } catch (err) {
+        showToast(`Failed to reset baseline: ${err.message}`, 'error');
+      }
+    });
+  });
+}
+
+async function loadRoiEventsTable(filter = 'ALL') {
+  const tbody = document.getElementById('roi-events-tbody');
+  if (!tbody) return;
+
+  try {
+    let url = '/api/live/analytics/roi-anomalies/events?limit=50';
+    if (filter === 'ACTIVE') url += '&status=ACTIVE';
+    else if (filter === 'RECOVERED') url += '&status=RECOVERED';
+    else if (filter === 'ACKNOWLEDGED') url += '&status=ACKNOWLEDGED';
+    else if (filter === 'HIGH_PRIORITY') url += '&region_type=HIGH_PRIORITY';
+    else if (filter === 'MONITORED') url += '&region_type=MONITORED';
+
+    const res = await fetch(url);
+    if (!res.ok) return;
+    const data = await res.json();
+    const evts = data.events || [];
+
+    if (evts.length === 0) {
+      tbody.innerHTML = `
+        <tr>
+          <td colspan="7" style="text-align: center; color: var(--text-muted); padding: 2rem;">
+            No ${filter !== 'ALL' ? filter.toLowerCase() : ''} ROI anomaly events recorded.
+          </td>
+        </tr>
+      `;
+      return;
+    }
+
+    tbody.innerHTML = evts.map((e) => {
+      const timeStr = e.start_time ? e.start_time.split('T')[1]?.substring(0, 8) || e.start_time : '--';
+      const statusClass = e.status === 'ACTIVE' ? 'roi-status-active' :
+                          e.status === 'RECOVERED' ? 'roi-status-recovered' : 'roi-status-acknowledged';
+
+      const typeBadgeClass = e.region_type === 'EXCLUDED' ? 'roi-badge-excluded' :
+                             e.region_type === 'HIGH_PRIORITY' ? 'roi-badge-high' :
+                             e.region_type === 'LOW_PRIORITY' ? 'roi-badge-low' : 'roi-badge-monitored';
+
+      return `
+        <tr data-event-id="${escapeHtml(e.event_id)}" style="cursor: pointer;">
+          <td class="mono" style="font-size: 0.7rem; color: var(--text-muted);">${escapeHtml(timeStr)}</td>
+          <td><span class="mono camera-id-pill" style="font-size: 0.65rem;">${escapeHtml(e.camera_id)}</span></td>
+          <td>
+            <div style="display: flex; align-items: center; gap: 0.3rem;">
+              <span class="roi-badge-pill ${typeBadgeClass}">${escapeHtml(e.region_type)}</span>
+              <span style="font-weight: 600;">${escapeHtml(e.roi_name || e.roi_id)}</span>
+            </div>
+          </td>
+          <td class="mono" style="font-weight: 700; color: #f59e0b;">${Number(e.peak_energy || 0).toFixed(1)}</td>
+          <td class="mono" style="font-weight: 700; color: ${Number(e.robust_z_score || 0) >= 3 ? '#f59e0b' : '#10b981'};">
+            ${Number(e.robust_z_score || 0).toFixed(2)}
+          </td>
+          <td><span class="roi-event-status-badge ${statusClass}">${escapeHtml(e.status)}</span></td>
+          <td>
+            <button type="button" class="filter-btn btn-inspect-roi-event" data-event-id="${escapeHtml(e.event_id)}" style="padding: 0.15rem 0.45rem; font-size: 0.68rem; color: var(--color-cyan); border-color: rgba(6, 182, 212, 0.35);">
+              Inspect
+            </button>
+          </td>
+        </tr>
+      `;
+    }).join('');
+
+    tbody.querySelectorAll('.btn-inspect-roi-event').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const eid = btn.getAttribute('data-event-id');
+        if (eid) openRoiEventInspector(eid);
+      });
+    });
+
+    tbody.querySelectorAll('tr').forEach((row) => {
+      row.addEventListener('click', () => {
+        const eid = row.getAttribute('data-event-id');
+        if (eid) openRoiEventInspector(eid);
+      });
+    });
+  } catch (err) {
+    console.debug('Failed to load events table:', err);
+  }
+}
+
+async function openRoiEventInspector(eventId) {
+  try {
+    const res = await fetch(`/api/live/analytics/roi-anomalies/events/${encodeURIComponent(eventId)}`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const evt = await res.json();
+
+    inspectModalEventId = evt.event_id;
+
+    const elId = document.getElementById('inspect-modal-event-id');
+    const elCam = document.getElementById('inspect-modal-cam');
+    const elRoi = document.getElementById('inspect-modal-roi');
+    const elType = document.getElementById('inspect-modal-type');
+    const elStatus = document.getElementById('inspect-modal-status');
+    const elStart = document.getElementById('inspect-modal-start');
+    const elDur = document.getElementById('inspect-modal-duration');
+    const elPeak = document.getElementById('inspect-modal-peak');
+    const elZ = document.getElementById('inspect-modal-zscore');
+    const elExp = document.getElementById('inspect-modal-explanation');
+
+    if (elId) elId.textContent = evt.event_id;
+    if (elCam) elCam.textContent = evt.camera_id;
+    if (elRoi) elRoi.textContent = `${evt.roi_name} (${evt.roi_id})`;
+    if (elType) {
+      elType.textContent = evt.region_type;
+      elType.style.color = evt.region_type === 'HIGH_PRIORITY' ? '#f59e0b' : '#10b981';
+    }
+    if (elStatus) {
+      elStatus.innerHTML = `<span class="roi-event-status-badge ${evt.status === 'ACTIVE' ? 'roi-status-active' : evt.status === 'RECOVERED' ? 'roi-status-recovered' : 'roi-status-acknowledged'}">${evt.status}</span>`;
+    }
+    if (elStart) elStart.textContent = evt.start_time;
+    if (elDur) elDur.textContent = `${Number(evt.duration_sec || 0).toFixed(1)}s`;
+    if (elPeak) elPeak.textContent = `${Number(evt.peak_energy || 0).toFixed(1)} / 100`;
+    if (elZ) elZ.textContent = Number(evt.robust_z_score || 0).toFixed(2);
+    if (elExp) elExp.textContent = evt.explanation || 'Anomaly detected based on robust statistical deviation from baseline.';
+
+    const ackExisting = document.getElementById('inspect-ack-existing');
+    const ackForm = document.getElementById('inspect-ack-form');
+    if (evt.status === 'ACKNOWLEDGED' && evt.acknowledged_by) {
+      if (ackExisting) {
+        ackExisting.style.display = 'block';
+        document.getElementById('inspect-ack-by').textContent = evt.acknowledged_by;
+        document.getElementById('inspect-ack-note').textContent = evt.acknowledgement_note || 'No notes provided.';
+      }
+      if (ackForm) ackForm.style.display = 'none';
+    } else {
+      if (ackExisting) ackExisting.style.display = 'none';
+      if (ackForm) ackForm.style.display = 'flex';
+    }
+
+    const camCard = document.querySelector(`.camera-card[data-camera-id="${evt.camera_id}"]`);
+    if (camCard) {
+      camCard.style.outline = '3px solid #f59e0b';
+      camCard.style.boxShadow = '0 0 20px rgba(245, 158, 11, 0.4)';
+      setTimeout(() => {
+        camCard.style.outline = '';
+        camCard.style.boxShadow = '';
+      }, 3500);
+    }
+
+    const modal = document.getElementById('roi-event-inspect-modal');
+    if (modal) modal.style.display = 'flex';
+  } catch (err) {
+    showToast(`Failed to open event: ${err.message}`, 'error');
+  }
+}
+
+function closeInspectModal() {
+  const modal = document.getElementById('roi-event-inspect-modal');
+  if (modal) modal.style.display = 'none';
+  inspectModalEventId = null;
+}
+
+async function handleAcknowledgeRoiEventSubmit(e) {
+  e.preventDefault();
+  if (!inspectModalEventId) return;
+
+  const opInput = document.getElementById('inspect-input-operator');
+  const noteInput = document.getElementById('inspect-input-note');
+  const operator = opInput ? opInput.value.trim() : 'Operator';
+  const note = noteInput ? noteInput.value.trim() : 'Verified by operator';
+
+  try {
+    const res = await fetch(`/api/live/analytics/roi-anomalies/events/${encodeURIComponent(inspectModalEventId)}/acknowledge`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        acknowledged_by: operator,
+        note: note,
+      }),
+    });
+
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.detail || `HTTP ${res.status}`);
+    }
+
+    showToast(`Event '${inspectModalEventId}' acknowledged`, 'success');
+    closeInspectModal();
+    await loadRoiAnomalyDashboard();
+  } catch (err) {
+    showToast(`Failed to acknowledge event: ${err.message}`, 'error');
+  }
+}
+
+async function handleRunRoiValidationSuite() {
+  const btn = document.getElementById('btn-run-roi-val-suite');
+  const banner = document.getElementById('roi-val-suite-banner');
+  if (btn) {
+    btn.disabled = true;
+    btn.innerHTML = '<span>⏳</span> Evaluating 10 Scenarios...';
+  }
+
+  try {
+    const res = await fetch('/api/live/analytics/roi-anomalies/validation/run', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ seed: 42 }),
+    });
+
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.detail || `HTTP ${res.status}`);
+    }
+
+    const val = await res.json();
+    showToast(`ROI Validation complete: ${val.passed_scenarios}/${val.total_scenarios} scenarios passed`, 'success');
+
+    if (banner) {
+      banner.style.display = 'flex';
+      const elTitle = document.getElementById('roi-val-banner-title');
+      const elMetrics = document.getElementById('roi-val-banner-metrics');
+      if (elTitle) {
+        elTitle.textContent = `Synthetic ROI Validation Suite: ${val.passed_scenarios}/${val.total_scenarios} Passed`;
+      }
+      if (elMetrics) {
+        const precPct = ((val.suite_precision || 1.0) * 100).toFixed(1);
+        const recPct = ((val.suite_recall || 1.0) * 100).toFixed(1);
+        const supPct = ((val.excluded_suppression_rate || 1.0) * 100).toFixed(1);
+        const latMs = Number(val.avg_detection_latency_ms || 1.0).toFixed(1);
+        elMetrics.textContent = `Precision: ${precPct}% • Recall: ${recPct}% • Suppression: ${supPct}% • Latency: ${latMs}ms`;
+      }
+    }
+
+    await loadRoiAnomalyDashboard();
+  } catch (err) {
+    showToast(`Validation suite failed: ${err.message}`, 'error');
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.innerHTML = '<span>🧪</span> Run 10-Scenario Synthetic Validation';
+    }
+  }
+}

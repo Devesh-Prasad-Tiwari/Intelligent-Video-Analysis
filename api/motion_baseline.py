@@ -121,7 +121,7 @@ class CameraBaselineTracker:
             return self._compute_stats_unlocked()
 
     def get_baseline(self) -> Dict[str, Any]:
-        """Alias for get_stats()."""
+        """Alias for get_stats for test and backward compatibility."""
         return self.get_stats()
 
     def get_ema(self) -> float:

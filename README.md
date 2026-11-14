@@ -1197,6 +1197,99 @@ Captured verification screenshots:
 
 ---
 
+## Stage 12.3.8 — ROI-Aware Anomaly Intelligence & Spatial Event Localization
+
+Stage 12.3.8 extends the spatial Region of Interest (ROI) capabilities of Stage 12.3.7 into an intelligent, localized anomaly detection and event management platform. It combines independent per-ROI adaptive baseline learning, robust statistical deviation scoring, temporal persistence verification, deduplicated SQLite event lifecycle tracking, and ROI-localized multi-camera handover correlation.
+
+### 1. Architectural Highlights
+
+#### A. Independent Adaptive Baseline Learning per ROI
+- Each configured spatial region maintains its own isolated `ROIBaselineTracker`, completely decoupling high-traffic perimeter corridors from low-noise watchtower fields.
+- **Statistical Formulas**:
+  $$\text{Median} = \text{median}(X)$$
+  $$\text{MAD} = \text{median}\left(\left|X_i - \text{median}(X)\right|\right)$$
+  $$\text{Robust } Z\text{-Score} = \frac{x - \text{median}}{1.4826 \cdot \max(\text{MAD}, 0.5)}$$
+  $$\text{Normal Activity Bounds} = \left[\max(0, \text{median} - 2.5 \cdot \text{denom}), \text{median} + 2.5 \cdot \text{denom}\right]$$
+- **Version Safety & Auto-Reset**: When an operator modifies or resizes an ROI geometry (incrementing `roi_version`), the tracker resets cleanly, preventing stale historical statistics from corrupting new spatial configurations.
+- **Excluded Zone Suppression**: Enabled `EXCLUDED` zones are mathematically suppressed from baseline learning, maintaining a constant zero noise floor.
+
+#### B. Strict Separation of Metrics
+1. **Raw Physical Measurement ($E_{\text{raw}}$)**: Unweighted OpenCV pixel differencing and contour energy.
+2. **Operational Priority Score ($S_{\text{op}}$)**: Scaled by operator sensitivity ($E_{\text{raw}} \cdot \text{Sensitivity}$) for triage queue sorting.
+3. **Statistical Anomaly Significance ($Z$)**: Strictly unweighted Robust Z-score against the region's historical baseline, preserving mathematical KaTeX integrity.
+4. **Restraint Guarantee**: High-priority region activity elevates operator operational ranking but **never** converts an unsupervised statistical deviation into an automatic confirmed incident.
+
+#### C. Temporal Persistence & Event Lifecycle Management
+- **Temporal States**: `NORMAL` $\to$ `TRANSIENT_DEVIATION` $\to$ `SUSTAINED_DEVIATION` $\to$ `RECOVERED`.
+- **Transient Suppression**: Spurious deviations lasting $< 3$ consecutive frames remain classified as `TRANSIENT_DEVIATION` and never create alarm noise.
+- **Sustained Promotion**: Requires $\ge 3$ consecutive anomalous samples to transition to `SUSTAINED_DEVIATION` and emit a persistent event.
+- **Single-Event Deduplication**: Ongoing continuous activity updates the active event's duration, peak energy, and current Z-score rather than flooding the database with duplicate rows.
+- **Automatic Recovery**: After $\ge 5$ consecutive normal frames, the event transitions to `RECOVERED` with recorded duration.
+- **Persistence & Audit Trail**: Persisted asynchronously in SQLite table `roi_anomaly_events` (`data/reviews.db`), supporting operator acknowledgement (`ACKNOWLEDGED`), call-sign tracking, and verification notes.
+
+#### D. ROI-Localized Multi-Camera Handover Correlation
+- Cross-camera activity candidates dynamically capture `source_roi_id`, `source_roi_name`, `target_roi_id`, and `target_roi_name`.
+- Handover transitions are evaluated against calibrated topology edges and expected transit times.
+- Excluded zone activity is strictly blocked from driving cross-camera sequence promotions.
+
+#### E. 10-Scenario Synthetic Validation Suite
+Deterministic synthetic evaluation benchmark (`ROIAwareValidationSuite`) executes 10 controlled scenarios:
+1. `SCENARIO_1_MONITORED_MOTION`: Precision & recall under target movement.
+2. `SCENARIO_2_EXCLUDED_MOTION`: Zero false positive alarm suppression in excluded buffer.
+3. `SCENARIO_3_HIGH_PRIORITY_MOTION`: High sensitivity detection latency.
+4. `SCENARIO_4_LOW_PRIORITY_MOTION`: Controlled low sensitivity response.
+5. `SCENARIO_5_SIMULTANEOUS_MONITORED_EXCLUDED`: Clean isolation of simultaneous target and noise.
+6. `SCENARIO_6_ROI_CONFIG_MODIFICATION`: Baseline reset upon ROI version change.
+7. `SCENARIO_7_ROI_SENSITIVITY_ADAPTATION`: Sensitivity modification handling.
+8. `SCENARIO_8_MULTI_CAMERA_ROI_SEQUENCE`: Cross-camera sequence handover with ROI localization.
+9. `SCENARIO_9_DUPLICATE_ANOMALY_SUPPRESSION`: Single-event lifecycle deduplication across 15 sustained frames.
+10. `SCENARIO_10_BASELINE_RECOVERY`: Kinetic return to normal baseline following activity cessation.
+
+### 2. Operational Boundaries & Ethical Disclaimer
+
+> [!IMPORTANT]
+> - **Zero Facial Recognition, Biometric Identification, or Person Re-ID**: The system operates exclusively on unsupervised pixel motion and statistical energy distributions.
+> - **No Automatic Interventions**: An anomaly is a statistical deviation requiring human verification; the system enforces the operational boundary:
+>   $$\text{Motion Detection} \ne \text{Statistical Anomaly} \ne \text{Temporal Correlation} \ne \text{Confirmed Incident}$$
+> - **Color System Compliance**: Strictly zero red UI elements. Status palette uses Emerald Green (`#10b981`), Cyan (`#06b6d4`), Amber (`#f59e0b`), and Orange (`#f97316`).
+
+### 3. REST API Reference (Stage 12.3.8)
+
+| Method | Endpoint | Description |
+|---|---|---|
+| `GET` | `/live/cameras/{camera_id}/rois/{roi_id}/baseline` | Retrieve real-time independent statistical baseline for an ROI |
+| `POST` | `/live/cameras/{camera_id}/rois/{roi_id}/baseline/reset` | Controlled baseline reset for an individual ROI |
+| `GET` | `/live/cameras/{camera_id}/rois/{roi_id}/anomaly` | Retrieve latest statistical anomaly evaluation for a specific ROI |
+| `GET` | `/live/cameras/{camera_id}/rois/{roi_id}/anomaly/history` | Retrieve recent anomaly assessment history for a specific ROI |
+| `GET` | `/live/analytics/roi-anomalies/summary` | Aggregate summary of ROI anomalies, events, and baselines system-wide |
+| `GET` | `/live/analytics/roi-anomalies/events` | List recent persistent ROI anomaly events with status and region filters |
+| `GET` | `/live/analytics/roi-anomalies/events/{event_id}` | Retrieve full details and explanation for a specific event |
+| `POST` | `/live/analytics/roi-anomalies/events/{event_id}/acknowledge` | Acknowledge an ROI anomaly event with operator name and notes |
+| `GET` | `/live/analytics/roi-correlation/summary` | Aggregate summary of cross-camera correlations involving localized ROIs |
+| `GET` | `/live/analytics/roi-correlation/events` | List recent multi-camera correlations with spatial ROI annotations |
+| `POST` | `/live/analytics/roi-anomalies/validation/run` | Execute the 10-scenario synthetic ROI validation suite |
+
+### 4. Verification & Testing
+
+```powershell
+# Run all Stage 12.3.8 test suites (28 tests)
+python -m pytest tests/test_roi_baseline.py tests/test_roi_anomaly.py tests/test_roi_event_management.py tests/test_roi_correlation.py tests/test_roi_anomaly_api.py tests/test_roi_aware_validation.py -v
+
+# Run verification script, benchmarks, and headless Selenium capture across 5 viewports
+python scripts/verify_roi_anomaly_intelligence.py
+
+# Run complete repository test suite (241 tests)
+python -m pytest
+```
+
+Captured verification screenshots:
+- `docs/screenshots/49_roi_anomaly_dashboard.png`: Wide overview showing the 8 KPI cards, responsive layout, and real-time ROI anomaly telemetry.
+- `docs/screenshots/50_roi_baseline_visualization.png`: Focused view of Per-Camera ROI Baseline & Deviation Meters showing Robust Z-scores, median, MAD, and normal ranges.
+- `docs/screenshots/51_roi_event_inspector.png`: Modal inspector displaying active/recovered event telemetry, raw vs operational vs statistical scores, operator explanation, and acknowledgement form.
+- `docs/screenshots/52_roi_cross_camera_correlation.png`: Multi-camera surveillance grid with active ROI localization and handover tracking.
+
+---
+
 ## Citation
 
 ```

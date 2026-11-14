@@ -101,6 +101,12 @@ class CorrelationEvent:
     score_breakdown: Dict[str, Any]
     relationship_id: Optional[str] = None
     direction_description: Optional[str] = None
+    source_roi_id: Optional[str] = None
+    source_roi_name: Optional[str] = None
+    source_region_type: Optional[str] = None
+    target_roi_id: Optional[str] = None
+    target_roi_name: Optional[str] = None
+    target_region_type: Optional[str] = None
     is_acknowledged: bool = False
     acknowledged_at: Optional[str] = None
     notes: Optional[str] = None
@@ -122,6 +128,12 @@ class CorrelationEvent:
             "score_breakdown": self.score_breakdown,
             "relationship_id": self.relationship_id,
             "direction_description": self.direction_description or "Sector Handover",
+            "source_roi_id": self.source_roi_id,
+            "source_roi_name": self.source_roi_name,
+            "source_region_type": self.source_region_type,
+            "target_roi_id": self.target_roi_id,
+            "target_roi_name": self.target_roi_name,
+            "target_region_type": self.target_region_type,
             "is_acknowledged": bool(self.is_acknowledged),
             "acknowledged_at": self.acknowledged_at,
             "notes": self.notes,
@@ -347,6 +359,31 @@ class CorrelationEventManager:
             "top_correlation_score": round(top_score, 1),
         }
 
+    def get_roi_correlation_summary(self) -> Dict[str, Any]:
+        """Aggregate summary of multi-camera correlations with spatial ROI localization."""
+        with self._lock:
+            evts = list(self._event_history)
+            active_seqs = [e for e in evts if e.sequence_status in (SequenceStatus.POSSIBLE_SEQUENCE.value, SequenceStatus.INCOMPLETE_SEQUENCE.value)]
+            completed = [e for e in evts if e.sequence_status == SequenceStatus.COMPLETED_SEQUENCE.value]
+            with_rois = [e for e in evts if e.source_roi_id or e.target_roi_id or (e.supporting_motion_stats and "rois" in e.supporting_motion_stats)]
+
+            return {
+                "timestamp": datetime.datetime.now().isoformat(),
+                "total_correlation_events": len(evts),
+                "roi_localized_events": len(with_rois),
+                "active_roi_sequences": len(active_seqs),
+                "completed_roi_sequences": len(completed),
+                "disclaimer": "Spatial ROI correlation links activity windows across calibrated topologies without asserting identity.",
+            }
+
+    def list_roi_correlation_events(self, limit: int = 50) -> List[Dict[str, Any]]:
+        """List recent correlation events with spatial ROI annotations."""
+        with self._lock:
+            evts = list(self._event_history)
+            with_rois = [e for e in evts if e.source_roi_id or e.target_roi_id or (e.supporting_motion_stats and "rois" in e.supporting_motion_stats)]
+            pool = with_rois if with_rois else evts
+            return [e.to_dict() for e in reversed(pool[-limit:])]
+
     def clear_all(self) -> None:
         """Clear all active and history events in memory and SQLite."""
         with self._lock:
@@ -397,6 +434,7 @@ class CrossCameraCorrelationEngine:
         temporal_state: str,
         epoch: Optional[float] = None,
         timestamp: Optional[str] = None,
+        rois: Optional[List[Dict[str, Any]]] = None,
     ) -> None:
         """Record real-time motion activity telemetry for a camera."""
         now_epoch = float(epoch or time.time())
@@ -413,6 +451,12 @@ class CrossCameraCorrelationEngine:
             # Track peak energy in current burst
             peak_energy = max(motion_energy, prev.get("peak_energy", motion_energy) if was_active else motion_energy)
 
+            primary_roi = None
+            if rois:
+                valid = [r for r in rois if r.get("region_type") != "EXCLUDED" and r.get("motion_energy", 0.0) > 0.0]
+                if valid:
+                    primary_roi = max(valid, key=lambda r: r.get("motion_energy", 0.0))
+
             self._camera_activity_state[camera_id] = {
                 "camera_id": camera_id,
                 "motion_energy": motion_energy,
@@ -427,6 +471,10 @@ class CrossCameraCorrelationEngine:
                 "last_timestamp": now_iso,
                 "onset_epoch": onset_epoch,
                 "peak_energy": peak_energy,
+                "primary_roi_id": primary_roi.get("roi_id") if primary_roi else None,
+                "primary_roi_name": primary_roi.get("name") if primary_roi else None,
+                "primary_region_type": primary_roi.get("region_type") if primary_roi else None,
+                "rois": rois or [],
             }
 
     def compute_pairwise_correlation(
@@ -685,6 +733,13 @@ class CrossCameraCorrelationEngine:
 
     def _build_event_from_candidate(self, cand: Dict[str, Any]) -> CorrelationEvent:
         """Construct CorrelationEvent from candidate state dict."""
+        seq = cand.get("sequence", [])
+        src_cam = seq[0] if len(seq) > 0 else None
+        tgt_cam = seq[-1] if len(seq) > 1 else None
+
+        src_state = self._camera_activity_state.get(src_cam, {}) if src_cam else {}
+        tgt_state = self._camera_activity_state.get(tgt_cam, {}) if tgt_cam else {}
+
         return CorrelationEvent(
             event_id=cand["event_id"],
             participating_cameras=list(cand["sequence"]),
@@ -700,4 +755,10 @@ class CrossCameraCorrelationEngine:
             score_breakdown=cand["score_breakdown"],
             relationship_id=cand.get("relationship_id"),
             direction_description=cand.get("direction_description"),
+            source_roi_id=src_state.get("primary_roi_id"),
+            source_roi_name=src_state.get("primary_roi_name"),
+            source_region_type=src_state.get("primary_region_type"),
+            target_roi_id=tgt_state.get("primary_roi_id"),
+            target_roi_name=tgt_state.get("primary_roi_name"),
+            target_region_type=tgt_state.get("primary_region_type"),
         )

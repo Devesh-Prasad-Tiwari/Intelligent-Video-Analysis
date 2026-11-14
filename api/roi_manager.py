@@ -376,6 +376,37 @@ class ROIManager:
                 log.warning("Error listing ROIs for camera %s: %s", camera_id, e)
         return rois
 
+    def list_all_rois(self, enabled_only: bool = False) -> List[CameraROI]:
+        """Lists all ROIs configured across all cameras in the system."""
+        rois = []
+        with self._lock:
+            try:
+                with self._get_connection() as conn:
+                    conn.row_factory = sqlite3.Row
+                    cur = conn.cursor()
+                    if enabled_only:
+                        cur.execute("SELECT * FROM camera_rois WHERE enabled = 1 ORDER BY camera_id, created_at ASC")
+                    else:
+                        cur.execute("SELECT * FROM camera_rois ORDER BY camera_id, created_at ASC")
+                    for row in cur.fetchall():
+                        rois.append(
+                            CameraROI(
+                                roi_id=row["roi_id"],
+                                camera_id=row["camera_id"],
+                                name=row["name"],
+                                polygon=json.loads(row["polygon_json"]),
+                                region_type=row["region_type"],
+                                enabled=bool(row["enabled"]),
+                                sensitivity=float(row["sensitivity"]),
+                                created_at=row["created_at"],
+                                updated_at=row["updated_at"],
+                                version=int(row["version"]),
+                            )
+                        )
+            except Exception as e:
+                log.warning("Error listing all ROIs: %s", e)
+        return rois
+
     def update_roi(self, camera_id: str, roi_id: str, updates: Dict[str, Any]) -> Optional[CameraROI]:
         """Updates fields of an existing ROI, enforcing camera isolation and geometry validity."""
         roi = self.get_roi(camera_id, roi_id)

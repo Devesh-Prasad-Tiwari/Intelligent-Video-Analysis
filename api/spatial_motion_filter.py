@@ -74,26 +74,7 @@ class ROITracker:
         self._last_active_epoch: Optional[float] = None
         self._last_active_iso: Optional[str] = None
         self._total_activations: int = 0
-        self._latest_stats: Dict[str, Any] = {
-            "roi_id": self.roi_id,
-            "camera_id": self.camera_id,
-            "timestamp": None,
-            "motion_detected": False,
-            "motion_energy": 0.0,
-            "motion_percentage": 0.0,
-            "pixel_count": 0,
-            "roi_area": 0,
-            "roi_area_pixels": 0,
-            "motion_intensity": "Minimal",
-            "active_duration_sec": 0.0,
-            "continuous_active_duration_sec": 0.0,
-            "samples_count": 0,
-            "activity_trend": "STABLE",
-            "baseline_deviation": 0.0,
-            "anomaly_classification": "NORMAL",
-            "last_active_timestamp": None,
-            "total_activations": 0,
-        }
+        self._latest_stats: Dict[str, Any] = {}
         self._lock = threading.Lock()
 
     def update(

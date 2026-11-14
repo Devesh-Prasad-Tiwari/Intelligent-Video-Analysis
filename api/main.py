@@ -1793,6 +1793,25 @@ class ROIPreviewRequest(BaseModel):
 ROIPreviewRequest.model_rebuild()
 
 
+class ROIEventAcknowledgeRequest(BaseModel):
+    acknowledged_by: Optional[str] = Field("operator", max_length=64)
+    note: Optional[str] = Field(None, max_length=256)
+
+ROIEventAcknowledgeRequest.model_rebuild()
+
+
+class ROIBaselineResetRequest(BaseModel):
+    reset_reason: Optional[str] = Field("Operator requested baseline recalibration", max_length=128)
+
+ROIBaselineResetRequest.model_rebuild()
+
+
+class ROIValidationRunRequest(BaseModel):
+    seed: Optional[int] = Field(42, ge=1, le=100000)
+
+ROIValidationRunRequest.model_rebuild()
+
+
 @api_router.get("/live/cameras/{camera_id}/motion-energy")
 def get_camera_motion_energy_endpoint(camera_id: str):
     """
@@ -2498,6 +2517,146 @@ def disable_camera_roi_endpoint(camera_id: str, roi_id: str):
         return motion_analytics_manager.set_camera_roi_enabled(valid_cid, roi_id, False)
     except KeyError:
         raise HTTPException(status_code=404, detail=f"ROI '{roi_id}' not found.")
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Stage 12.3.8: ROI-Aware Anomaly Intelligence & Spatial Event Localization Endpoints
+# ─────────────────────────────────────────────────────────────────────────────
+
+@api_router.get("/live/cameras/{camera_id}/rois/{roi_id}/baseline")
+def get_roi_baseline_endpoint(camera_id: str, roi_id: str):
+    """Retrieve real-time independent statistical baseline for a specific ROI."""
+    try:
+        valid_cid = validate_camera_id(camera_id)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    bl = motion_analytics_manager.get_roi_baseline(valid_cid, roi_id)
+    if bl is None:
+        raise HTTPException(status_code=404, detail=f"ROI '{roi_id}' on camera '{valid_cid}' not found or uninitialized.")
+    return bl
+
+
+@api_router.post("/live/cameras/{camera_id}/rois/{roi_id}/baseline/reset")
+def reset_roi_baseline_endpoint(camera_id: str, roi_id: str, req: Optional[ROIBaselineResetRequest] = None):
+    """Controlled baseline reset for an individual ROI."""
+    try:
+        valid_cid = validate_camera_id(camera_id)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    ok = motion_analytics_manager.reset_roi_baseline(valid_cid, roi_id)
+    if not ok:
+        raise HTTPException(status_code=404, detail=f"ROI '{roi_id}' on camera '{valid_cid}' not found.")
+    return {
+        "camera_id": valid_cid,
+        "roi_id": roi_id,
+        "status": "reset",
+        "reason": req.reset_reason if req else "Operator requested baseline recalibration",
+        "timestamp": datetime.datetime.now().isoformat(),
+    }
+
+
+@api_router.get("/live/cameras/{camera_id}/rois/{roi_id}/anomaly")
+def get_roi_anomaly_endpoint(camera_id: str, roi_id: str):
+    """Retrieve latest statistical anomaly evaluation for a specific ROI."""
+    try:
+        valid_cid = validate_camera_id(camera_id)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    assessment = motion_analytics_manager.get_roi_anomaly(valid_cid, roi_id)
+    if assessment is None:
+        raise HTTPException(status_code=404, detail=f"ROI '{roi_id}' on camera '{valid_cid}' not found.")
+    return assessment
+
+
+@api_router.get("/live/cameras/{camera_id}/rois/{roi_id}/anomaly/history")
+def get_roi_anomaly_history_endpoint(camera_id: str, roi_id: str, limit: int = Query(50, ge=1, le=200)):
+    """Retrieve recent anomaly assessment history for a specific ROI."""
+    try:
+        valid_cid = validate_camera_id(camera_id)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    history = motion_analytics_manager.get_roi_anomaly_history(valid_cid, roi_id, limit=limit)
+    return {
+        "camera_id": valid_cid,
+        "roi_id": roi_id,
+        "total_records": len(history),
+        "history": history,
+    }
+
+
+@api_router.get("/live/analytics/roi-anomalies/summary")
+def get_roi_anomalies_summary_endpoint():
+    """Retrieve aggregate summary of ROI anomaly evaluations and events across the entire system."""
+    return motion_analytics_manager.get_roi_anomalies_summary()
+
+
+@api_router.get("/live/analytics/roi-anomalies/events")
+def get_roi_anomaly_events_endpoint(
+    status: Optional[str] = Query(None),
+    region_type: Optional[str] = Query(None),
+    camera_id: Optional[str] = Query(None),
+    roi_id: Optional[str] = Query(None),
+    limit: int = Query(50, ge=1, le=200),
+):
+    """Retrieve recent persistent localized ROI anomaly events with optional filters."""
+    evts = motion_analytics_manager.get_roi_anomaly_events(
+        status=status,
+        region_type=region_type,
+        camera_id=camera_id,
+        roi_id=roi_id,
+        limit=limit,
+    )
+    return {
+        "total": len(evts),
+        "events": evts,
+    }
+
+
+@api_router.get("/live/analytics/roi-anomalies/events/{event_id}")
+def get_roi_anomaly_event_by_id_endpoint(event_id: str):
+    """Retrieve detailed information for a specific ROI anomaly event."""
+    evt = motion_analytics_manager.get_roi_anomaly_event(event_id)
+    if not evt:
+        raise HTTPException(status_code=404, detail=f"ROI anomaly event '{event_id}' not found.")
+    return evt
+
+
+@api_router.post("/live/analytics/roi-anomalies/events/{event_id}/acknowledge")
+def acknowledge_roi_anomaly_event_endpoint(event_id: str, req: Optional[ROIEventAcknowledgeRequest] = None):
+    """Acknowledge an active or recovered ROI anomaly event."""
+    by = req.acknowledged_by if req and req.acknowledged_by else "operator"
+    note = req.note if req and req.note else "Reviewed and acknowledged by operator"
+    updated = motion_analytics_manager.acknowledge_roi_anomaly_event(
+        event_id=event_id,
+        acknowledged_by=by,
+        note=note,
+    )
+    if not updated:
+        raise HTTPException(status_code=404, detail=f"ROI anomaly event '{event_id}' not found.")
+    return updated
+
+
+@api_router.get("/live/analytics/roi-correlation/summary")
+def get_roi_correlation_summary_endpoint():
+    """Aggregate summary of cross-camera correlations involving localized spatial ROIs."""
+    return motion_analytics_manager.get_roi_correlation_summary()
+
+
+@api_router.get("/live/analytics/roi-correlation/events")
+def get_roi_correlation_events_endpoint(limit: int = Query(50, ge=1, le=200)):
+    """List recent multi-camera correlations with spatial ROI annotations."""
+    evts = motion_analytics_manager.get_roi_correlation_events(limit=limit)
+    return {
+        "total": len(evts),
+        "events": evts,
+    }
+
+
+@api_router.post("/live/analytics/roi-anomalies/validation/run")
+def run_roi_validation_suite_endpoint(req: Optional[ROIValidationRunRequest] = None):
+    """Execute the 10-scenario synthetic ROI validation suite."""
+    seed = req.seed if req and req.seed else 42
+    return motion_analytics_manager.run_roi_validation_suite(seed=seed)
 
 
 

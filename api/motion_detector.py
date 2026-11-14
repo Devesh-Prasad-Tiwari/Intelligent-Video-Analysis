@@ -92,6 +92,30 @@ from api.spatial_motion_filter import (
     SpatialMotionFilter,
     spatial_motion_filter,
 )
+from api.roi_baseline import (
+    ROIBaselineLearningStatus,
+    ROIBaselineTracker,
+    ROIBaselineManager,
+    roi_baseline_manager,
+)
+from api.roi_anomaly import (
+    ROIAnomalyLevel,
+    ROITemporalState,
+    ROIAnomalyDetector,
+    ROIAnomalyManager,
+    roi_anomaly_manager,
+)
+from api.roi_events import (
+    ROIEventStatus,
+    ROIAnomalyEvent,
+    ROIEventManager,
+    roi_event_manager,
+)
+from api.roi_aware_validation import (
+    ROISyntheticScenarioID,
+    ROIAwareValidationSuite,
+    roi_validation_suite,
+)
 
 log = logging.getLogger("sih26187.motion")
 
@@ -420,6 +444,9 @@ class CameraAnalyticsWorker:
         event_manager: Optional[AnomalyEventManager] = None,
         correlation_engine: Optional[CrossCameraCorrelationEngine] = None,
         spatial_filter: Optional[SpatialMotionFilter] = None,
+        roi_baseline_manager: Optional[ROIBaselineManager] = None,
+        roi_anomaly_manager: Optional[ROIAnomalyManager] = None,
+        roi_event_manager: Optional[ROIEventManager] = None,
     ):
         self.camera_id = camera_id
         self.camera_manager = camera_manager
@@ -431,6 +458,9 @@ class CameraAnalyticsWorker:
         self.event_manager = event_manager
         self.correlation_engine = correlation_engine
         self.spatial_filter = spatial_filter
+        self.roi_baseline_manager = roi_baseline_manager
+        self.roi_anomaly_manager = roi_anomaly_manager
+        self.roi_event_manager = roi_event_manager
 
         self._thread: Optional[threading.Thread] = None
         self._stop_event = threading.Event()
@@ -610,6 +640,47 @@ class CameraAnalyticsWorker:
                         assessment=anomaly_data,
                     )
 
+            # Stage 12.3.8: ROI-Aware Anomaly Intelligence & Spatial Event Localization
+            if self.roi_baseline_manager and self.roi_anomaly_manager and stats.get("rois"):
+                is_stream_paused = bool(getattr(worker, "is_paused", False))
+                for roi_item in stats["rois"]:
+                    r_id = roi_item.get("roi_id")
+                    if not r_id:
+                        continue
+                    r_energy = float(roi_item.get("motion_energy", 0.0))
+                    r_version = int(roi_item.get("version", 1))
+                    r_type = roi_item.get("region_type", "MONITORED")
+                    r_sens = float(roi_item.get("sensitivity", 1.0))
+                    r_name = roi_item.get("name", r_id)
+
+                    r_baseline = self.roi_baseline_manager.update_roi_baseline(
+                        camera_id=self.camera_id,
+                        roi_id=r_id,
+                        energy=r_energy,
+                        is_paused=is_stream_paused,
+                        roi_version=r_version,
+                        region_type=r_type,
+                        sensitivity=r_sens,
+                        roi_name=r_name,
+                        epoch=time.time(),
+                        timestamp=stats.get("timestamp"),
+                    )
+
+                    r_anomaly = self.roi_anomaly_manager.evaluate_roi(
+                        camera_id=self.camera_id,
+                        roi_id=r_id,
+                        raw_energy=r_energy,
+                        baseline_stats=r_baseline,
+                        roi_name=r_name,
+                        region_type=r_type,
+                        sensitivity=r_sens,
+                        epoch=time.time(),
+                        timestamp=stats.get("timestamp"),
+                    )
+
+                    if self.roi_event_manager:
+                        self.roi_event_manager.process_assessment(r_anomaly)
+
             # Stage 12.3.4: Multi-Camera Cross-Activity Tracking
             if self.correlation_engine:
                 a_data = anomaly_data if (self.baseline_manager and self.anomaly_manager) else {}
@@ -624,6 +695,7 @@ class CameraAnalyticsWorker:
                     temporal_state=str(a_data.get("temporal_state", "NORMAL")),
                     epoch=time.time(),
                     timestamp=stats.get("timestamp"),
+                    rois=stats.get("rois"),
                 )
 
             self.total_frames_analyzed += 1
@@ -688,6 +760,11 @@ class MotionAnalyticsManager:
         # Stage 12.3.7: ROI intelligence & spatial motion filtering
         self.roi_manager = roi_manager
         self.spatial_filter = spatial_motion_filter
+        # Stage 12.3.8: ROI-Aware Anomaly Intelligence & Spatial Event Localization
+        self.roi_baseline_manager = roi_baseline_manager
+        self.roi_anomaly_manager = roi_anomaly_manager
+        self.roi_event_manager = roi_event_manager
+        self.roi_validation_suite = roi_validation_suite
         self.is_running: bool = False
         self._lock = threading.Lock()
 
@@ -728,6 +805,9 @@ class MotionAnalyticsManager:
                         event_manager=self.event_manager,
                         correlation_engine=self.correlation_engine,
                         spatial_filter=self.spatial_filter,
+                        roi_baseline_manager=self.roi_baseline_manager,
+                        roi_anomaly_manager=self.roi_anomaly_manager,
+                        roi_event_manager=self.roi_event_manager,
                     )
                 self.workers[cid].start()
                 started_count += 1
@@ -1608,10 +1688,12 @@ class MotionAnalyticsManager:
         return roi.to_dict()
 
     def delete_camera_roi(self, camera_id: str, roi_id: str) -> bool:
-        """Delete an ROI and clear cached filter masks."""
+        """Delete an ROI and clear cached filter masks, baselines, and anomaly state."""
         ok = self.roi_manager.delete_roi(camera_id, roi_id)
         if ok:
             self.spatial_filter.invalidate_cache(camera_id)
+            self.roi_baseline_manager.evict_deleted_roi(camera_id, roi_id)
+            self.roi_anomaly_manager.evict_deleted_roi(camera_id, roi_id)
         return ok
 
     def set_camera_roi_enabled(self, camera_id: str, roi_id: str, enabled: bool) -> Dict[str, Any]:
@@ -1671,4 +1753,121 @@ class MotionAnalyticsManager:
 
         ok, buf = cv2.imencode(".jpg", annotated, [int(cv2.IMWRITE_JPEG_QUALITY), quality])
         return buf.tobytes() if ok else None
+
+    # Stage 12.3.8: ROI-Aware Anomaly Intelligence & Event Management Methods
+    def get_roi_baseline(self, camera_id: str, roi_id: str) -> Optional[Dict[str, Any]]:
+        """Retrieve real-time baseline metrics for a specific ROI."""
+        # Ensure ROI exists
+        roi = self.roi_manager.get_roi(camera_id, roi_id)
+        if not roi:
+            return None
+        res = self.roi_baseline_manager.get_roi_baseline(camera_id, roi_id)
+        if not res:
+            tracker = self.roi_baseline_manager.get_or_create_tracker(
+                camera_id=camera_id,
+                roi_id=roi_id,
+                roi_name=roi.name,
+                roi_version=roi.version,
+                region_type=roi.region_type,
+                sensitivity=roi.sensitivity,
+            )
+            res = tracker.get_stats()
+        return res
+
+    def reset_roi_baseline(self, camera_id: str, roi_id: str) -> bool:
+        """Reset learned baseline history for a specific ROI."""
+        roi = self.roi_manager.get_roi(camera_id, roi_id)
+        if not roi:
+            return False
+        return self.roi_baseline_manager.reset_roi_baseline(camera_id, roi_id)
+
+    def get_roi_anomaly(self, camera_id: str, roi_id: str) -> Optional[Dict[str, Any]]:
+        """Retrieve latest anomaly assessment for a specific ROI."""
+        roi = self.roi_manager.get_roi(camera_id, roi_id)
+        if not roi:
+            return None
+        res = self.roi_anomaly_manager.get_latest_assessment(camera_id, roi_id)
+        if not res:
+            detector = self.roi_anomaly_manager.get_or_create_detector(
+                camera_id=camera_id,
+                roi_id=roi_id,
+                roi_name=roi.name,
+                region_type=roi.region_type,
+                sensitivity=roi.sensitivity,
+            )
+            res = detector.get_latest_assessment()
+        return res
+
+    def get_roi_anomaly_history(self, camera_id: str, roi_id: str, limit: int = 50) -> List[Dict[str, Any]]:
+        """Retrieve recent anomaly assessment history for a specific ROI."""
+        return self.roi_anomaly_manager.get_roi_history(camera_id, roi_id, limit=limit)
+
+    def get_roi_anomalies_summary(self) -> Dict[str, Any]:
+        """Aggregate summary of ROI anomaly evaluations and events across the entire system."""
+        det_summary = self.roi_anomaly_manager.get_summary()
+        evt_summary = self.roi_event_manager.get_summary()
+        bl_summary = self.roi_baseline_manager.get_summary()
+        all_rois = self.roi_manager.list_all_rois()
+
+        return {
+            "timestamp": datetime.datetime.now().isoformat(),
+            "total_configured_rois": len(all_rois),
+            "total_monitored_rois": sum(1 for r in all_rois if r.region_type != RegionType.EXCLUDED.value),
+            "total_excluded_rois": sum(1 for r in all_rois if r.region_type == RegionType.EXCLUDED.value),
+            "active_sustained_anomalies": det_summary.get("active_sustained_anomalies", 0),
+            "high_deviations": det_summary.get("high_deviations", 0),
+            "moderate_deviations": det_summary.get("moderate_deviations", 0),
+            "low_deviations": det_summary.get("low_deviations", 0),
+            "active_events": evt_summary.get("active_events", 0),
+            "recovered_events": evt_summary.get("recovered_events", 0),
+            "acknowledged_events": evt_summary.get("acknowledged_events", 0),
+            "baselines_ready": bl_summary.get("ready", 0),
+            "baselines_learning": bl_summary.get("learning", 0),
+        }
+
+    def get_roi_anomaly_events(
+        self,
+        status: Optional[str] = None,
+        region_type: Optional[str] = None,
+        camera_id: Optional[str] = None,
+        roi_id: Optional[str] = None,
+        limit: int = 50,
+    ) -> List[Dict[str, Any]]:
+        """Retrieve recent persistent ROI anomaly events."""
+        return self.roi_event_manager.list_events(
+            status=status,
+            region_type=region_type,
+            camera_id=camera_id,
+            roi_id=roi_id,
+            limit=limit,
+        )
+
+    def get_roi_anomaly_event(self, event_id: str) -> Optional[Dict[str, Any]]:
+        """Retrieve a specific ROI anomaly event by ID."""
+        return self.roi_event_manager.get_event(event_id)
+
+    def acknowledge_roi_anomaly_event(
+        self,
+        event_id: str,
+        acknowledged_by: str = "operator",
+        note: Optional[str] = None,
+    ) -> Optional[Dict[str, Any]]:
+        """Acknowledge an ROI anomaly event."""
+        return self.roi_event_manager.acknowledge_event(
+            event_id=event_id,
+            acknowledged_by=acknowledged_by,
+            note=note,
+        )
+
+    def get_roi_correlation_summary(self) -> Dict[str, Any]:
+        """Aggregate summary of cross-camera correlations involving localized ROIs."""
+        return self.correlation_event_manager.get_roi_correlation_summary()
+
+    def get_roi_correlation_events(self, limit: int = 50) -> List[Dict[str, Any]]:
+        """List recent multi-camera correlation events with ROI localization."""
+        return self.correlation_event_manager.list_roi_correlation_events(limit=limit)
+
+    def run_roi_validation_suite(self, seed: int = 42) -> Dict[str, Any]:
+        """Run the 10-scenario synthetic ROI validation suite."""
+        return self.roi_validation_suite.run_suite(seed=seed)
 

@@ -147,6 +147,7 @@ def test_roi_preview_endpoint(client):
         "test_polygon": [[0.2, 0.2], [0.7, 0.2], [0.7, 0.7], [0.2, 0.7]],
     }
     resp = client.post("/api/live/cameras/CAM_01/rois/preview", json=preview_req)
-    assert resp.status_code == 200, f"Error: {resp.text}"
+    assert resp.status_code == 200
     assert resp.headers["content-type"] == "image/jpeg"
     assert len(resp.content) > 500  # valid JPEG payload
+

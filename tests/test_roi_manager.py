@@ -129,3 +129,4 @@ def test_delete_roi_and_clear(manager):
     cleared = manager.clear_camera_rois("CAM_01")
     assert cleared == 1
     assert len(manager.list_rois("CAM_01")) == 0
+
