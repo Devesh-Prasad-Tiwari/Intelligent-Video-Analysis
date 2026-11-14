@@ -1710,6 +1710,29 @@ class BaselineResetRequest(BaseModel):
     simulated_only: bool = True
 
 
+class TopologyRelationshipCreate(BaseModel):
+    source_camera_id: str = Field(..., max_length=64)
+    target_camera_id: str = Field(..., max_length=64)
+    relationship_type: str = Field("ADJACENT_SECTOR", max_length=64)
+    min_travel_time_seconds: float = Field(0.0, ge=0.0, le=3600.0)
+    max_travel_time_seconds: float = Field(30.0, ge=0.0, le=3600.0)
+    confidence: float = Field(0.8, ge=0.0, le=1.0)
+    bidirectional: bool = False
+    notes: Optional[str] = Field(None, max_length=256)
+
+
+class TopologyRelationshipUpdate(BaseModel):
+    relationship_type: Optional[str] = Field(None, max_length=64)
+    min_travel_time_seconds: Optional[float] = Field(None, ge=0.0, le=3600.0)
+    max_travel_time_seconds: Optional[float] = Field(None, ge=0.0, le=3600.0)
+    confidence: Optional[float] = Field(None, ge=0.0, le=1.0)
+    notes: Optional[str] = Field(None, max_length=256)
+
+
+class CorrelationAcknowledgeRequest(BaseModel):
+    acknowledged_by: Optional[str] = Field("Operator", max_length=64)
+
+
 @api_router.get("/live/cameras/{camera_id}/motion-energy")
 def get_camera_motion_energy_endpoint(camera_id: str):
     """
@@ -1904,6 +1927,144 @@ def reset_all_baselines_endpoint(req: Optional[BaselineResetRequest] = None):
     """
     simulated_only = req.simulated_only if req else True
     return motion_analytics_manager.reset_all_baselines(simulated_only=simulated_only)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Stage 12.3.4 – Multi-Camera Spatial Correlation & Cross-Camera Activity Tracking
+# ─────────────────────────────────────────────────────────────────────────────
+
+@api_router.get("/live/analytics/correlation/summary")
+def get_correlation_summary_endpoint():
+    """
+    Returns aggregate cross-camera correlation statistics:
+    active sequences, completed sequences, high correlation count,
+    top correlating camera pairs, and monitored topology counts.
+    """
+    return motion_analytics_manager.get_correlation_summary()
+
+
+@api_router.get("/live/analytics/correlation/events")
+def get_correlation_events_endpoint(
+    status: Optional[str] = Query(None, description="Filter by status: POSSIBLE_SEQUENCE, INCOMPLETE_SEQUENCE, COMPLETED_SEQUENCE, EXPIRED_SEQUENCE"),
+    limit: int = Query(50, ge=1, le=500),
+):
+    """
+    Returns recent multi-camera correlation events and tracking sequences.
+    """
+    events = motion_analytics_manager.get_correlation_events(status=status, limit=limit)
+    return {
+        "timestamp": datetime.datetime.now().isoformat(),
+        "total": len(events),
+        "events": events,
+    }
+
+
+@api_router.get("/live/analytics/correlation/events/{event_id}")
+def get_correlation_event_detail_endpoint(event_id: str):
+    """
+    Returns detailed sequence information, step-by-step camera hops,
+    timing deltas, and score breakdowns for an individual correlation event.
+    """
+    if not event_id or len(event_id) > 128:
+        raise HTTPException(status_code=400, detail="Invalid event identifier.")
+    event = motion_analytics_manager.get_correlation_event(event_id)
+    if not event:
+        raise HTTPException(status_code=404, detail=f"Correlation event '{event_id}' not found.")
+    return event
+
+
+@api_router.get("/live/cameras/{camera_id}/correlations")
+def get_camera_correlations_endpoint(
+    camera_id: str,
+    limit: int = Query(20, ge=1, le=100),
+):
+    """
+    Returns recent correlation sequences involving a specific camera.
+    """
+    try:
+        valid_cid = validate_camera_id(camera_id)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return {
+        "camera_id": valid_cid,
+        "timestamp": datetime.datetime.now().isoformat(),
+        "correlations": motion_analytics_manager.get_camera_correlations(valid_cid, limit=limit),
+    }
+
+
+@api_router.get("/live/analytics/correlation/topology")
+def get_camera_topology_endpoint():
+    """
+    Returns the operator-defined camera adjacency topology graph,
+    including nodes, directed edges, travel time windows, and confidence scores.
+    """
+    return motion_analytics_manager.get_camera_topology()
+
+
+@api_router.post("/live/analytics/correlation/topology")
+def add_camera_topology_relationship_endpoint(req: TopologyRelationshipCreate):
+    """
+    Adds or updates a directed spatial relationship between two cameras in the topology.
+    """
+    try:
+        rel = motion_analytics_manager.add_topology_relationship(
+            source_camera_id=req.source_camera_id,
+            target_camera_id=req.target_camera_id,
+            relationship_type=req.relationship_type,
+            min_travel_time_seconds=req.min_travel_time_seconds,
+            max_travel_time_seconds=req.max_travel_time_seconds,
+            confidence=req.confidence,
+            bidirectional=req.bidirectional,
+            notes=req.notes or "",
+        )
+        return {"status": "ok", "relationship": rel}
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@api_router.put("/live/analytics/correlation/topology/{relationship_id}")
+def update_camera_topology_relationship_endpoint(relationship_id: str, req: TopologyRelationshipUpdate):
+    """
+    Updates parameters (travel time window, confidence, notes) of an existing topology relationship.
+    """
+    if not relationship_id or len(relationship_id) > 128:
+        raise HTTPException(status_code=400, detail="Invalid relationship identifier.")
+    updates = {k: v for k, v in (req.model_dump() if hasattr(req, "model_dump") else req.dict()).items() if v is not None}
+    try:
+        updated = motion_analytics_manager.update_topology_relationship(relationship_id, **updates)
+        if not updated:
+            raise HTTPException(status_code=404, detail=f"Relationship '{relationship_id}' not found.")
+        return {"status": "ok", "relationship": updated}
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@api_router.delete("/live/analytics/correlation/topology/{relationship_id}")
+def delete_camera_topology_relationship_endpoint(relationship_id: str):
+    """
+    Removes a directed edge from the camera topology.
+    """
+    if not relationship_id or len(relationship_id) > 128:
+        raise HTTPException(status_code=400, detail="Invalid relationship identifier.")
+    success = motion_analytics_manager.delete_topology_relationship(relationship_id)
+    if not success:
+        raise HTTPException(status_code=404, detail=f"Relationship '{relationship_id}' not found.")
+    return {"status": "ok", "relationship_id": relationship_id, "message": "Relationship deleted successfully."}
+
+
+@api_router.post("/live/analytics/correlation/events/{event_id}/acknowledge")
+def acknowledge_correlation_event_endpoint(event_id: str, req: Optional[CorrelationAcknowledgeRequest] = None):
+    """
+    Allows a human operator to acknowledge a multi-camera activity sequence.
+    """
+    if not event_id or len(event_id) > 128:
+        raise HTTPException(status_code=400, detail="Invalid event identifier.")
+    by = req.acknowledged_by if req and req.acknowledged_by else "Operator"
+    success = motion_analytics_manager.acknowledge_correlation_event(event_id, acknowledged_by=by)
+    if not success:
+        raise HTTPException(status_code=404, detail=f"Correlation event '{event_id}' not found.")
+    return {"status": "ok", "event_id": event_id, "acknowledged_by": by, "message": "Event acknowledged successfully."}
+
 
 
 

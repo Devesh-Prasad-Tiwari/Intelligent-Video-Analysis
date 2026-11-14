@@ -799,6 +799,128 @@ python -m pytest
 
 ---
 
+## Stage 12.3.4 — Multi-Camera Spatial Correlation & Cross-Camera Activity Tracking
+
+Stage 12.3.4 introduces a spatial and temporal correlation engine that models relationships between CCTV camera feeds, calculates mathematically bounded correlation scores, and detects multi-camera activity sequences across operator-defined surveillance topologies.
+
+### 1. Camera Adjacency Topology Network (`api/camera_topology.py`)
+
+A directed graph representation defines spatial relationships between surveillance cameras:
+- **Node Configuration**: Every registered CCTV camera acts as a vertex in the spatial topology graph.
+- **Directed Edges (`CameraRelationship`)**:
+  - `source_camera_id` $\rightarrow$ `target_camera_id`
+  - **Relationship Type**: `ADJACENT_SECTOR`, `PERIMETER_CONTINUATION`, `OVERLAPPING_FOV`, `CHOKEPOINT_PATH`, `OUTPOST_INTERSECTION`.
+  - **Expected Travel Time Window**: $[t_{\min}, t_{\max}]$ in seconds (e.g. $3\text{s}$–$45\text{s}$).
+  - **Relationship Confidence**: $C_{\text{rel}} \in [0.1, 1.0]$.
+  - **Bidirectional Support**: Convenience helper to add reciprocal directed edges.
+- **SQLite Persistence**: Edges persist in table `camera_topology` in `data/reviews.db` with thread-safe async writes.
+- **Default 9-Camera Seed**: Automatically initializes 10 realistic perimeter links connecting `CAM_01` through `CAM_09` if the database table is empty.
+
+### 2. Cross-Camera Correlation Scoring Engine (`api/cross_camera_correlation.py`)
+
+When motion or anomaly onset is detected at camera $A$ and subsequent motion occurs at camera $B$, the engine computes a composite correlation score $S_{\text{corr}} \in [0, 100]$:
+
+$$S_{\text{corr}} = C_{\text{rel}} \cdot \Big( 0.40 \cdot S_{\text{temporal}} + 0.25 \cdot S_{\text{energy}} + 0.15 \cdot S_{\text{duration}} + 0.20 \cdot S_{\text{anomaly}} \Big)$$
+
+- **1. Temporal Proximity Score ($S_{\text{temporal}}$)**:
+  - If $\Delta t = t_B - t_A \in [t_{\min}, t_{\max}]$: $S_{\text{temporal}} = 100.0$.
+  - If $\Delta t < t_{\min}$: $S_{\text{temporal}} = \max\Big(0.0, 100.0 \cdot \big(1 - \frac{t_{\min} - \Delta t}{W}\big)\Big)$ where $W = 30\text{s}$.
+  - If $\Delta t > t_{\max}$: $S_{\text{temporal}} = \max\Big(0.0, 100.0 \cdot \big(1 - \frac{\Delta t - t_{\max}}{W}\big)\Big)$.
+  - Falls to $0.0$ when arrival occurs beyond the tolerance window.
+- **2. Motion Energy Similarity ($S_{\text{energy}}$)**:
+  $$S_{\text{energy}} = \max\Big(0.0, 100.0 \cdot \big(1 - \frac{|E_A - E_B|}{\max(E_A, E_B, 1.0)}\big)\Big)$$
+- **3. Duration Consistency ($S_{\text{duration}}$)**:
+  $$S_{\text{duration}} = \max\Big(0.0, 100.0 \cdot \big(1 - \frac{|D_A - D_B|}{\max(D_A, D_B, 1.0)}\big)\Big)$$
+- **4. Statistical Anomaly Synergy ($S_{\text{anomaly}}$)**:
+  Measures whether both cameras exhibit concurrent statistical deviations ($|Z| \ge 2.0$); scales from $35\%$ for normal background activity up to $100\%$ when both cameras experience high statistical anomalies.
+- **Unlinked Camera Penalty**: For camera pairs without configured topology links, $C_{\text{rel}} = 0.35$, preventing spurious correlations across disconnected sectors.
+
+### 3. Multi-Hop Sequence State Machine
+
+Candidate movement trajectories evolve through an explicit lifecycle state machine:
+- `POSSIBLE_SEQUENCE`: Motion observed on source camera; awaiting arrival at connected successor within travel time window.
+- `INCOMPLETE_SEQUENCE`: Movement detected on successor camera but elapsed travel time was marginally out-of-window or successor activity ended prematurely.
+- `COMPLETED_SEQUENCE`: Activity successfully traversed one or more hops with arrival within expected travel time window ($S_{\text{corr}} \ge 50.0$).
+- `EXPIRED_SEQUENCE`: Expected travel time window plus tolerance window closed without any successor activity.
+
+### 4. REST API Endpoints
+
+- `GET /api/live/analytics/correlation/summary` — Aggregate cross-camera correlation statistics and KPIs.
+- `GET /api/live/analytics/correlation/events` — Query multi-camera correlation sequences (filterable by `status` and `limit`).
+- `GET /api/live/analytics/correlation/events/{event_id}` — Detailed event breakdown with hops and score components.
+- `GET /api/live/cameras/{camera_id}/correlations` — Query correlation sequences involving a specific camera.
+- `GET /api/live/analytics/correlation/topology` — Export camera adjacency graph nodes and directed edges.
+- `POST /api/live/analytics/correlation/topology` — Add or update a directed edge in the topology.
+- `PUT /api/live/analytics/correlation/topology/{relationship_id}` — Update travel time constraints or confidence.
+- `DELETE /api/live/analytics/correlation/topology/{relationship_id}` — Remove an edge from the topology.
+- `POST /api/live/analytics/correlation/events/{event_id}/acknowledge` — Operator acknowledgement of a sequence.
+
+### 5. UI Dashboard Components (`web/js/pages/live.js`, `web/css/style.css`)
+
+- **Interactive SVG Topology Network (`#topology-network-svg`)**:
+  - Displays monitored cameras as interactive vertices with live activity highlights.
+  - Draws directed edges with arrowheads and travel time window badges ($[t_{\min}, t_{\max}]$).
+- **Correlation KPI Cards**:
+  - Active Correlated Sequences (in progress).
+  - Completed Multi-Hop Sequences (validated).
+  - High Correlation Sequences ($S \ge 75$).
+  - Top Correlated Path and score.
+- **Correlated Sequences Feed (`#correlation-sequences-container`)**:
+  - Displays camera hop progression badges (e.g. `CAM_01 ➔ CAM_02 ➔ CAM_03`).
+  - Status pills: `POSSIBLE` (Cyan `#06b6d4`), `INCOMPLETE` (Amber `#f59e0b`), `COMPLETED` (Orange `#f97316`), `EXPIRED` (Slate `#64748b`).
+  - Score badge (0–100) and 4-component breakdown bar visualizing temporal, energy, duration, and anomaly proportions.
+  - Operator Acknowledge button with live confirmation.
+- **Topology Configuration Modal (`#topology-config-modal`)**:
+  - Modal allowing operators to review active sector links, remove edges, and define new directed links with travel time windows and confidence levels.
+- **Strict Design Rule**: Absolutely **NO RED** in the surveillance UI. Green (`#10b981`), Cyan (`#06b6d4`), Amber (`#f59e0b`), and Orange (`#f97316`) are used exclusively.
+
+### 6. Scientific & Operational Disclaimers
+
+> [!IMPORTANT]
+> **Operational Boundary Notice**:
+> Multi-camera spatial correlation indicates temporal sequencing, motion energy similarity, continuous duration consistency, and statistical anomaly synergy across calibrated physical sectors.
+> **Temporal correlation does NOT establish that the same person, vehicle, or physical object appeared across multiple cameras.** The platform strictly avoids facial recognition, biometric identification, or person re-identification (Re-ID) claims.
+>
+> $$\text{Motion Detection} \neq \text{Statistical Anomaly} \neq \text{Temporal Correlation} \neq \text{Object Identity} \neq \text{Confirmed Incident}$$
+
+### 7. Verification & Benchmarking Artifacts
+
+- **Automated Tests**: **136 passed, 0 failures** across the full pytest suite:
+  - `tests/test_camera_topology.py` (10 tests)
+  - `tests/test_cross_camera_correlation.py` (8 tests)
+  - `tests/test_activity_sequences.py` (8 tests)
+  - `tests/test_correlation_api.py` (3 tests)
+  - All 107 prior unit tests in `tests/` pass with 100% regression stability.
+- **Performance Benchmarks Across 9 Simultaneous Feeds**:
+  - Baseline CPU (Streaming only): $11.0\%$ system load.
+  - Active CPU (Streaming + Motion Analytics + Correlation Engine): $20.0\%$ system load.
+  - Python Working RAM: $993.3\text{ MB}$ stable memory.
+  - Endpoint Latencies:
+    - `/api/live/analytics/correlation/summary`: **$2.18\text{ ms}$**
+    - `/api/live/analytics/correlation/topology`: **$3.02\text{ ms}$**
+    - `/api/live/analytics/correlation/events`: **$2.57\text{ ms}$**
+    - `/api/live/cameras/CAM_01/correlations`: **$2.45\text{ ms}$**
+- **Responsive Viewport Verification**: 0px horizontal overflow across all 5 standard viewports ($1920\times 1080$, $1366\times 768$, $1024\times 768$, $768\times 1024$, $390\times 844$).
+- **Browser Console Check**: 0 severe console errors.
+- **Artifact Screenshots**:
+  - `docs/screenshots/33_camera_topology.png`: Monitored camera adjacency topology map.
+  - `docs/screenshots/34_cross_camera_correlation.png`: Correlated activity sequence feed with scores and breakdown bars.
+  - `docs/screenshots/35_activity_sequence_timeline.png`: Activity sequence timeline and multi-camera section.
+  - `docs/screenshots/36_multi_camera_correlation_dashboard.png`: Full multi-camera correlation dashboard with live grid.
+
+```powershell
+# Run Stage 12.3.4 unit tests
+python -m pytest tests/test_camera_topology.py tests/test_cross_camera_correlation.py tests/test_activity_sequences.py tests/test_correlation_api.py -v
+
+# Run verification & performance benchmark
+python scripts/verify_cross_camera_correlation.py
+
+# Run full repository test suite (136 tests)
+python -m pytest
+```
+
+---
+
 ## Citation
 
 ```

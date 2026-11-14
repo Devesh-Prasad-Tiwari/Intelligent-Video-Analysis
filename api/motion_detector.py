@@ -50,6 +50,17 @@ from api.anomaly_events import (
     AnomalyEvent,
     AnomalyEventManager,
 )
+from api.camera_topology import (
+    CameraTopologyManager,
+    CameraRelationship,
+    RelationshipType,
+)
+from api.cross_camera_correlation import (
+    CrossCameraCorrelationEngine,
+    CorrelationEventManager,
+    CorrelationEvent,
+    SequenceStatus,
+)
 
 log = logging.getLogger("sih26187.motion")
 
@@ -349,6 +360,7 @@ class CameraAnalyticsWorker:
         baseline_manager: Optional[MotionBaselineManager] = None,
         anomaly_manager: Optional[MotionAnomalyManager] = None,
         event_manager: Optional[AnomalyEventManager] = None,
+        correlation_engine: Optional[CrossCameraCorrelationEngine] = None,
     ):
         self.camera_id = camera_id
         self.camera_manager = camera_manager
@@ -358,6 +370,7 @@ class CameraAnalyticsWorker:
         self.baseline_manager = baseline_manager
         self.anomaly_manager = anomaly_manager
         self.event_manager = event_manager
+        self.correlation_engine = correlation_engine
 
         self._thread: Optional[threading.Thread] = None
         self._stop_event = threading.Event()
@@ -532,6 +545,22 @@ class CameraAnalyticsWorker:
                         assessment=anomaly_data,
                     )
 
+            # Stage 12.3.4: Multi-Camera Cross-Activity Tracking
+            if self.correlation_engine:
+                a_data = anomaly_data if (self.baseline_manager and self.anomaly_manager) else {}
+                self.correlation_engine.update_camera_activity(
+                    camera_id=self.camera_id,
+                    motion_energy=stats.get("motion_energy", 0.0),
+                    intensity=stats.get("motion_intensity", "Minimal"),
+                    trend=stats.get("activity_trend", "STABLE"),
+                    duration=stats.get("continuous_motion_duration", 0.0),
+                    robust_z=float(a_data.get("robust_z_score", 0.0)),
+                    anomaly_level=str(a_data.get("anomaly_level", "NORMAL")),
+                    temporal_state=str(a_data.get("temporal_state", "NORMAL")),
+                    epoch=time.time(),
+                    timestamp=stats.get("timestamp"),
+                )
+
             self.total_frames_analyzed += 1
             self._frames_since_meas += 1
             self.last_analysis_epoch = time.time()
@@ -568,6 +597,13 @@ class MotionAnalyticsManager:
         self.baseline_manager = MotionBaselineManager()
         self.anomaly_manager = MotionAnomalyManager()
         self.event_manager = AnomalyEventManager()
+        # Stage 12.3.4: Camera topology and cross-camera correlation engine
+        self.topology_manager = CameraTopologyManager()
+        self.correlation_event_manager = CorrelationEventManager()
+        self.correlation_engine = CrossCameraCorrelationEngine(
+            topology_manager=self.topology_manager,
+            event_manager=self.correlation_event_manager,
+        )
         self.is_running: bool = False
         self._lock = threading.Lock()
 
@@ -606,6 +642,7 @@ class MotionAnalyticsManager:
                         baseline_manager=self.baseline_manager,
                         anomaly_manager=self.anomaly_manager,
                         event_manager=self.event_manager,
+                        correlation_engine=self.correlation_engine,
                     )
                 self.workers[cid].start()
                 started_count += 1
@@ -986,6 +1023,165 @@ class MotionAnalyticsManager:
         else:
             self.anomaly_manager.reset_all()
         return res
+
+    # ─────────────────────────────────────────────────────────────────────────
+    # Stage 12.3.4: Multi-Camera Spatial Correlation & Activity Sequence Tracking
+    # ─────────────────────────────────────────────────────────────────────────
+
+    def get_correlation_summary(self) -> Dict[str, Any]:
+        """Fetch system-wide multi-camera correlation summary telemetry."""
+        self.correlation_engine.evaluate_correlations()
+        summary = self.correlation_event_manager.get_summary()
+        summary["total_topology_edges"] = len(self.topology_manager.list_relationships(enabled_only=True))
+        summary["active_sequences"] = summary.get("active_correlated_sequences", 0)
+        return summary
+
+    def list_correlation_events(
+        self,
+        status: Optional[str] = None,
+        min_score: Optional[float] = None,
+        limit: int = 50,
+        is_acknowledged: Optional[bool] = None,
+        camera_id: Optional[str] = None,
+    ) -> List[Dict[str, Any]]:
+        """List active and historical cross-camera correlation events."""
+        self.correlation_engine.evaluate_correlations()
+        return self.correlation_event_manager.list_events(
+            status=status,
+            min_score=min_score,
+            limit=limit,
+            is_acknowledged=is_acknowledged,
+            camera_id=camera_id,
+        )
+
+    def get_correlation_event(self, event_id: str) -> Optional[Dict[str, Any]]:
+        """Retrieve single correlation event by ID."""
+        return self.correlation_event_manager.get_event(event_id)
+
+    def get_camera_correlations(self, camera_id: str, limit: int = 25) -> List[Dict[str, Any]]:
+        """Retrieve correlations involving a specific camera."""
+        cam_info = self.camera_manager.get_camera(camera_id)
+        if not cam_info:
+            raise KeyError(f"Camera '{camera_id}' not found in registry.")
+        return self.correlation_event_manager.list_events(camera_id=camera_id, limit=limit)
+
+    def get_topology_graph(self) -> Dict[str, Any]:
+        """Fetch camera graph nodes and edges for spatial visualization."""
+        all_cams = self.camera_manager.list_cameras()
+        return self.topology_manager.get_topology_graph(registered_cameras=all_cams)
+
+    def get_camera_topology(self) -> Dict[str, Any]:
+        """Alias for get_topology_graph for API endpoint compatibility."""
+        return self.get_topology_graph()
+
+    def get_correlation_events(
+        self,
+        status: Optional[str] = None,
+        min_score: Optional[float] = None,
+        limit: int = 50,
+        is_acknowledged: Optional[bool] = None,
+        camera_id: Optional[str] = None,
+    ) -> List[Dict[str, Any]]:
+        """Alias for list_correlation_events for API endpoint compatibility."""
+        return self.list_correlation_events(
+            status=status,
+            min_score=min_score,
+            limit=limit,
+            is_acknowledged=is_acknowledged,
+            camera_id=camera_id,
+        )
+
+    def list_topology_relationships(self, enabled_only: bool = False) -> List[Dict[str, Any]]:
+        """List all configured camera topology relationships."""
+        return self.topology_manager.list_relationships(enabled_only=enabled_only)
+
+    def add_topology_relationship(
+        self,
+        source_camera_id: str,
+        target_camera_id: str,
+        relationship_type: str = RelationshipType.ADJACENT_SECTOR.value,
+        min_travel_time_sec: float = 3.0,
+        max_travel_time_sec: float = 45.0,
+        direction_description: str = "",
+        confidence: float = 0.85,
+        is_enabled: bool = True,
+        relationship_id: Optional[str] = None,
+        bidirectional: bool = False,
+        min_travel_time_seconds: Optional[float] = None,
+        max_travel_time_seconds: Optional[float] = None,
+        notes: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Add a new camera topology relationship."""
+        t_min = min_travel_time_seconds if min_travel_time_seconds is not None else min_travel_time_sec
+        t_max = max_travel_time_seconds if max_travel_time_seconds is not None else max_travel_time_sec
+        desc = notes if notes is not None else direction_description
+        res = self.topology_manager.add_relationship(
+            source_camera_id=source_camera_id,
+            target_camera_id=target_camera_id,
+            relationship_type=relationship_type,
+            min_travel_time_sec=t_min,
+            max_travel_time_sec=t_max,
+            direction_description=desc,
+            confidence=confidence,
+            is_enabled=is_enabled,
+            relationship_id=relationship_id,
+        )
+        if bidirectional:
+            rev_id = f"REL_{target_camera_id}_{source_camera_id}"
+            self.topology_manager.add_relationship(
+                source_camera_id=target_camera_id,
+                target_camera_id=source_camera_id,
+                relationship_type=relationship_type,
+                min_travel_time_sec=t_min,
+                max_travel_time_sec=t_max,
+                direction_description=f"Reverse of {desc}" if desc else f"{target_camera_id} to {source_camera_id}",
+                confidence=confidence,
+                is_enabled=is_enabled,
+                relationship_id=rev_id,
+            )
+        return res
+
+    def update_topology_relationship(
+        self,
+        relationship_id: str,
+        relationship_type: Optional[str] = None,
+        min_travel_time_sec: Optional[float] = None,
+        max_travel_time_sec: Optional[float] = None,
+        direction_description: Optional[str] = None,
+        confidence: Optional[float] = None,
+        is_enabled: Optional[bool] = None,
+        min_travel_time_seconds: Optional[float] = None,
+        max_travel_time_seconds: Optional[float] = None,
+        notes: Optional[str] = None,
+    ) -> Optional[Dict[str, Any]]:
+        """Update an existing camera topology relationship."""
+        t_min = min_travel_time_seconds if min_travel_time_seconds is not None else min_travel_time_sec
+        t_max = max_travel_time_seconds if max_travel_time_seconds is not None else max_travel_time_sec
+        desc = notes if notes is not None else direction_description
+        return self.topology_manager.update_relationship(
+            relationship_id=relationship_id,
+            relationship_type=relationship_type,
+            min_travel_time_sec=t_min,
+            max_travel_time_sec=t_max,
+            direction_description=desc,
+            confidence=confidence,
+            is_enabled=is_enabled,
+        )
+
+
+    def delete_topology_relationship(self, relationship_id: str) -> bool:
+        """Delete a camera topology relationship."""
+        return self.topology_manager.delete_relationship(relationship_id=relationship_id)
+
+    def acknowledge_correlation_event(
+        self,
+        event_id: str,
+        notes: Optional[str] = None,
+        acknowledged_by: Optional[str] = None,
+    ) -> bool:
+        """Acknowledge a correlation event."""
+        note_str = f"Acknowledged by {acknowledged_by}" if (acknowledged_by and not notes) else (notes or "")
+        return self.correlation_event_manager.acknowledge_event(event_id=event_id, notes=note_str)
 
     def get_preview_jpeg(self, camera_id: str, preview_type: str = "annotated") -> bytes:
         """Fetch motion preview JPEG bytes for visualization."""

@@ -39,6 +39,9 @@ let liveState = {
   detailedModalCameraId: null,
   systemSummary: null,
   showAnomalyThresholds: true,
+  correlationFilter: 'ALL',
+  topologyData: null,
+  correlationEvents: [],
 };
 
 export async function renderLivePage(container) {
@@ -360,6 +363,112 @@ export async function renderLivePage(container) {
       <div id="anomaly-events-list-container" class="anomaly-events-list">
         <div class="empty-events" style="padding: 1.25rem; text-align: center; color: var(--text-muted); font-size: 0.78rem; border: 1px dashed var(--border-subtle); border-radius: var(--radius-sm);">
           🛡️ No statistical anomalies detected. All feeds within baseline parameters.
+        </div>
+      </div>
+    </section>
+
+    <!-- Stage 12.3.4: Multi-Camera Spatial Correlation & Cross-Camera Activity Tracking Section -->
+    <section class="correlation-section">
+      <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 0.85rem;">
+        <div style="display: flex; align-items: center; gap: 0.5rem; font-weight: 700; font-size: 1.05rem;">
+          <span>🌐</span>
+          <span>Multi-Camera Spatial Correlation & Activity Tracking</span>
+          <span class="seq-status-pill seq-completed" id="kpi-corr-active-pill">0 Sequences</span>
+        </div>
+        <div style="display: flex; gap: 0.5rem; align-items: center;">
+          <button id="btn-configure-topology" class="filter-btn" style="padding: 0.35rem 0.75rem; font-size: 0.78rem;" title="Configure camera adjacency topology and travel time windows">
+            ⚙️ Topology Config
+          </button>
+          <button id="btn-refresh-correlations" class="filter-btn" style="padding: 0.35rem 0.75rem; font-size: 0.78rem;" title="Refresh multi-camera correlation sequences">
+            🔄 Refresh
+          </button>
+        </div>
+      </div>
+
+      <!-- Correlation Telemetry KPI Grid -->
+      <div class="system-analytics-grid">
+        <div class="system-kpi-card">
+          <span class="system-kpi-label">Active Correlated Sequences</span>
+          <div class="system-kpi-val">
+            <span id="corr-kpi-active" style="color: #06b6d4;">0</span>
+            <span style="font-size: 0.72rem; color: var(--text-muted);">in progress</span>
+          </div>
+        </div>
+        <div class="system-kpi-card">
+          <span class="system-kpi-label">Completed Multi-Hop Sequences</span>
+          <div class="system-kpi-val">
+            <span id="corr-kpi-completed" style="color: #10b981;">0</span>
+            <span style="font-size: 0.72rem; color: var(--text-muted);">validated</span>
+          </div>
+        </div>
+        <div class="system-kpi-card">
+          <span class="system-kpi-label">High Correlation Sequences</span>
+          <div class="system-kpi-val">
+            <span id="corr-kpi-high" style="color: #f97316;">0</span>
+            <span style="font-size: 0.72rem; color: var(--text-muted);">score ≥ 75</span>
+          </div>
+        </div>
+        <div class="system-kpi-card">
+          <span class="system-kpi-label">Top Correlated Path</span>
+          <div class="system-kpi-val" style="font-size: 0.88rem;">
+            <span id="corr-kpi-top-path" style="color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">None</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Interactive Camera Topology Map & Sequence Feeds Grid -->
+      <div class="correlation-grid">
+        <!-- Left: Camera Adjacency Topology Network -->
+        <div class="topology-card">
+          <div class="topology-header">
+            <div class="topology-title">
+              <span>🗺️</span>
+              <span>Monitored Camera Adjacency Topology</span>
+            </div>
+            <span class="mono" style="font-size: 0.72rem; color: var(--color-cyan);" id="topology-edges-count">10 Sector Links</span>
+          </div>
+          <div class="topology-svg-container" id="topology-map-container">
+            <!-- Dynamic SVG Network Rendered by JS -->
+            <svg id="topology-network-svg" class="topology-svg" viewBox="0 0 540 280"></svg>
+          </div>
+          <div style="display: flex; justify-content: space-between; align-items: center; font-size: 0.72rem; color: var(--text-secondary); flex-wrap: wrap; gap: 0.5rem;">
+            <div style="display: flex; gap: 0.75rem; align-items: center;">
+              <span><span style="display:inline-block; width:8px; height:8px; border-radius:50%; background:#10b981;"></span> Monitored Node</span>
+              <span><span style="display:inline-block; width:12px; height:2px; background:#06b6d4;"></span> Directed Link</span>
+            </div>
+            <span>Min/Max travel windows calibrated (2s – 45s)</span>
+          </div>
+        </div>
+
+        <!-- Right: Correlated Activity Sequences -->
+        <div class="sequences-card">
+          <div class="sequences-header">
+            <div class="sequences-title">
+              <span>🛰️</span>
+              <span>Cross-Camera Activity Sequences</span>
+            </div>
+            <div style="display: flex; gap: 0.35rem; align-items: center;">
+              <select id="select-corr-filter" class="input-field" style="padding: 0.2rem 0.4rem; font-size: 0.72rem;">
+                <option value="ALL">All States</option>
+                <option value="POSSIBLE_SEQUENCE">Possible Sequences</option>
+                <option value="COMPLETED_SEQUENCE">Completed Sequences</option>
+                <option value="EXPIRED_SEQUENCE">Expired Sequences</option>
+              </select>
+            </div>
+          </div>
+          <div id="correlation-sequences-container" class="sequences-list">
+            <div style="padding: 1.5rem; text-align: center; color: var(--text-muted); font-size: 0.78rem;">
+              ⏳ Awaiting correlated motion sequences across camera topology...
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Scientific & Operational Disclaimer -->
+      <div class="correlation-disclaimer">
+        <span>🛡️</span>
+        <div>
+          <strong>Operational Notice:</strong> Multi-camera spatial correlation measures temporal sequencing, motion energy similarity, duration consistency, and statistical anomaly synergy across operator-defined topology sectors. <strong>Temporal correlation does NOT establish physical object identity or tracking without sensor fusion.</strong>
         </div>
       </div>
     </section>
@@ -704,6 +813,66 @@ export async function renderLivePage(container) {
         </div>
       </div>
     </div>
+
+    <!-- Topology Configuration Modal (Stage 12.3.4) -->
+    <div id="topology-config-modal" class="topology-modal-overlay" style="display: none;">
+      <div class="topology-modal-content">
+        <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--border-subtle); padding-bottom: 0.5rem;">
+          <h3 style="margin: 0; font-size: 1rem; color: var(--text-primary); display: flex; align-items: center; gap: 0.5rem;">
+            <span>⚙️</span> Camera Topology & Travel Time Windows
+          </h3>
+          <button class="toast-close" id="btn-close-topology-modal">&times;</button>
+        </div>
+
+        <p style="font-size: 0.78rem; color: var(--text-secondary); margin: 0;">
+          Configured camera adjacency edges dictate expected temporal travel windows for multi-camera correlation sequences.
+        </p>
+
+        <!-- Existing Edges List -->
+        <div style="font-size: 0.75rem; font-weight: 700; color: var(--text-muted);">Configured Sector Links:</div>
+        <div style="max-height: 180px; overflow-y: auto; display: flex; flex-direction: column; gap: 0.4rem;" id="modal-topology-edges-list">
+          <div style="text-align: center; color: var(--text-muted); font-size: 0.75rem; padding: 0.5rem;">Loading topology...</div>
+        </div>
+
+        <!-- Add New Edge Form -->
+        <form id="form-add-topology-edge" style="display: flex; flex-direction: column; gap: 0.65rem; border-top: 1px solid var(--border-subtle); padding-top: 0.75rem;">
+          <h4 style="margin: 0; font-size: 0.85rem; color: var(--color-cyan);">Add / Update Sector Link</h4>
+          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem;">
+            <div>
+              <label style="font-size: 0.72rem; color: var(--text-secondary);">Source Camera:</label>
+              <input type="text" id="topo-source-cam" class="input-field" placeholder="e.g. CAM_01" required style="font-size: 0.75rem; padding: 0.25rem 0.5rem;">
+            </div>
+            <div>
+              <label style="font-size: 0.72rem; color: var(--text-secondary);">Target Camera:</label>
+              <input type="text" id="topo-target-cam" class="input-field" placeholder="e.g. CAM_02" required style="font-size: 0.75rem; padding: 0.25rem 0.5rem;">
+            </div>
+          </div>
+          <div style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 0.5rem;">
+            <div>
+              <label style="font-size: 0.72rem; color: var(--text-secondary);">Min Time (s):</label>
+              <input type="number" id="topo-min-time" class="input-field" value="2.0" step="0.5" min="0" max="3600" required style="font-size: 0.75rem; padding: 0.25rem 0.5rem;">
+            </div>
+            <div>
+              <label style="font-size: 0.72rem; color: var(--text-secondary);">Max Time (s):</label>
+              <input type="number" id="topo-max-time" class="input-field" value="30.0" step="1" min="1" max="3600" required style="font-size: 0.75rem; padding: 0.25rem 0.5rem;">
+            </div>
+            <div>
+              <label style="font-size: 0.72rem; color: var(--text-secondary);">Confidence (0-1):</label>
+              <input type="number" id="topo-confidence" class="input-field" value="0.85" step="0.05" min="0.1" max="1.0" required style="font-size: 0.75rem; padding: 0.25rem 0.5rem;">
+            </div>
+          </div>
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 0.25rem;">
+            <label style="font-size: 0.72rem; color: var(--text-secondary); display: flex; align-items: center; gap: 0.35rem;">
+              <input type="checkbox" id="topo-bidirectional"> Bidirectional Link
+            </label>
+            <button type="submit" class="btn-primary" style="padding: 0.3rem 0.75rem; font-size: 0.75rem;">
+              <span>💾 Save Sector Link</span>
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+
   `;
 
   // Attach event handlers
@@ -907,6 +1076,35 @@ function setupLivePageEvents(container) {
     modalResetBaseBtn.addEventListener('click', () => handleResetCameraBaseline(liveState.detailedModalCameraId));
   }
 
+  // Stage 12.3.4: Multi-Camera Correlation & Topology Handlers
+  const btnConfigTopo = container.querySelector('#btn-configure-topology');
+  const btnCloseTopoModal = container.querySelector('#btn-close-topology-modal');
+  const modalTopoBackdrop = container.querySelector('#topology-config-modal');
+  const btnRefreshCorr = container.querySelector('#btn-refresh-correlations');
+  const selectCorrFilter = container.querySelector('#select-corr-filter');
+  const formAddEdge = container.querySelector('#form-add-topology-edge');
+
+  if (btnConfigTopo) btnConfigTopo.addEventListener('click', openTopologyModal);
+  if (btnCloseTopoModal) btnCloseTopoModal.addEventListener('click', closeTopologyModal);
+  if (modalTopoBackdrop) {
+    modalTopoBackdrop.addEventListener('click', (e) => {
+      if (e.target === modalTopoBackdrop) closeTopologyModal();
+    });
+  }
+  if (btnRefreshCorr) {
+    btnRefreshCorr.addEventListener('click', async () => {
+      await loadCorrelationData();
+      showToast('Correlations refreshed', 'info', 1200);
+    });
+  }
+  if (selectCorrFilter) {
+    selectCorrFilter.addEventListener('change', (e) => {
+      liveState.correlationFilter = e.target.value;
+      loadCorrelationData();
+    });
+  }
+  if (formAddEdge) formAddEdge.addEventListener('submit', handleAddTopologyEdgeSubmit);
+
   window.addEventListener('keydown', handleGlobalKeyDown);
 
   if (refreshBtn) {
@@ -929,6 +1127,7 @@ function handleGlobalKeyDown(e) {
     closeChangeSourceModal();
     closeAnalyticsPreviewModal();
     closeCameraAnalyticsModal();
+    closeTopologyModal();
   }
 }
 
@@ -2206,6 +2405,9 @@ async function loadAnalyticsData() {
     // Load Anomaly Events List (Stage 12.3.3)
     await loadAnomalyEvents();
 
+    // Load Multi-Camera Correlation & Activity Sequences (Stage 12.3.4)
+    await loadCorrelationData();
+
     // Update per-camera cards
     if (status.is_running && liveState.cameras.length > 0) {
       for (const cam of liveState.cameras) {
@@ -3111,5 +3313,390 @@ async function handleResetAllBaselines() {
     await loadAnalyticsData();
   } catch (err) {
     showToast(`Failed to reset baselines: ${err.message}`, 'error');
+  }
+}
+
+
+/* ─────────────────────────────────────────────────────────────────────────────
+ * Stage 12.3.4: Multi-Camera Spatial Correlation & Sequence Tracking Handlers
+ * ───────────────────────────────────────────────────────────────────────────── */
+
+async function loadCorrelationData() {
+  try {
+    // 1. Fetch correlation summary
+    const sumRes = await fetch('/api/live/analytics/correlation/summary');
+    if (sumRes.ok) {
+      const sum = await sumRes.json();
+      const elAct = document.getElementById('corr-kpi-active');
+      const elComp = document.getElementById('corr-kpi-completed');
+      const elHigh = document.getElementById('corr-kpi-high');
+      const elPath = document.getElementById('corr-kpi-top-path');
+      const elPill = document.getElementById('kpi-corr-active-pill');
+
+      const activeNum = sum.active_correlated_sequences ?? sum.active_sequences ?? 0;
+      if (elAct) elAct.textContent = activeNum;
+      if (elComp) elComp.textContent = sum.completed_sequences ?? 0;
+      if (elHigh) elHigh.textContent = sum.high_correlation_count ?? 0;
+      if (elPath) {
+        elPath.textContent = sum.top_correlation_pair && sum.top_correlation_pair !== 'None'
+          ? `${sum.top_correlation_pair} (${sum.top_correlation_score || 0})`
+          : 'None';
+      }
+      if (elPill) {
+        elPill.textContent = `${activeNum} Sequences`;
+        if (activeNum > 0) {
+          elPill.className = 'seq-status-pill seq-completed';
+        } else {
+          elPill.className = 'seq-status-pill seq-expired';
+        }
+      }
+    }
+
+    // 2. Fetch topology graph
+    const topoRes = await fetch('/api/live/analytics/correlation/topology');
+    if (topoRes.ok) {
+      const topo = await topoRes.json();
+      liveState.topologyData = topo;
+      const elEdgesCount = document.getElementById('topology-edges-count');
+      if (elEdgesCount) {
+        elEdgesCount.textContent = `${topo.total_edges || (topo.edges ? topo.edges.length : 0)} Sector Links`;
+      }
+      renderTopologyMap(topo);
+    }
+
+    // 3. Fetch correlation sequences
+    const filterParam = liveState.correlationFilter && liveState.correlationFilter !== 'ALL'
+      ? `?status=${encodeURIComponent(liveState.correlationFilter)}&limit=30`
+      : '?limit=30';
+    const evtsRes = await fetch(`/api/live/analytics/correlation/events${filterParam}`);
+    if (evtsRes.ok) {
+      const evtsData = await evtsRes.json();
+      liveState.correlationEvents = evtsData.events || [];
+      renderCorrelationSequences(liveState.correlationEvents);
+    }
+  } catch (err) {
+    console.debug('Failed to load correlation data:', err);
+  }
+}
+
+function renderTopologyMap(topo) {
+  const svg = document.getElementById('topology-network-svg');
+  if (!svg) return;
+
+  const width = 540;
+  const height = 280;
+
+  // Pre-configured layout for standard 9-cam grid or perimeter loop
+  const coords = {
+    CAM_01: { x: 70, y: 65 },
+    CAM_02: { x: 200, y: 65 },
+    CAM_03: { x: 340, y: 65 },
+    CAM_04: { x: 470, y: 65 },
+    CAM_05: { x: 470, y: 155 },
+    CAM_06: { x: 470, y: 235 },
+    CAM_07: { x: 340, y: 235 },
+    CAM_08: { x: 200, y: 235 },
+    CAM_09: { x: 70, y: 235 },
+  };
+
+  const nodes = topo.nodes || [];
+  const edges = topo.edges || [];
+
+  // Fallback for any other cameras
+  nodes.forEach((n, idx) => {
+    if (!coords[n.camera_id]) {
+      const angle = (idx / (nodes.length || 1)) * 2 * Math.PI;
+      coords[n.camera_id] = {
+        x: Math.round(width / 2 + 160 * Math.cos(angle)),
+        y: Math.round(height / 2 + 90 * Math.sin(angle)),
+      };
+    }
+  });
+
+  let svgHtml = `
+    <defs>
+      <marker id="arrow" viewBox="0 0 10 10" refX="22" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+        <path d="M 0 1 L 10 5 L 0 9 z" fill="#06b6d4" />
+      </marker>
+      <marker id="arrow-active" viewBox="0 0 10 10" refX="22" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+        <path d="M 0 1 L 10 5 L 0 9 z" fill="#f97316" />
+      </marker>
+    </defs>
+  `;
+
+  // Draw edges
+  edges.forEach((edge) => {
+    const src = coords[edge.source_camera_id];
+    const tgt = coords[edge.target_camera_id];
+    if (!src || !tgt) return;
+
+    const midX = Math.round((src.x + tgt.x) / 2);
+    const midY = Math.round((src.y + tgt.y) / 2);
+
+    svgHtml += `
+      <g class="topo-edge-group">
+        <line x1="${src.x}" y1="${src.y}" x2="${tgt.x}" y2="${tgt.y}" stroke="#06b6d4" stroke-width="1.8" stroke-opacity="0.65" marker-end="url(#arrow)" />
+        <rect x="${midX - 18}" y="${midY - 9}" width="36" height="14" rx="3" fill="#0b1120" stroke="#06b6d4" stroke-width="0.8" opacity="0.9" />
+        <text x="${midX}" y="${midY + 2}" fill="#94a3b8" font-size="8.5" font-family="monospace" text-anchor="middle" font-weight="700">
+          ${Math.round(edge.min_travel_time_sec)}s-${Math.round(edge.max_travel_time_sec)}s
+        </text>
+      </g>
+    `;
+  });
+
+  // Draw nodes
+  nodes.forEach((node) => {
+    const c = coords[node.camera_id] || { x: 270, y: 140 };
+    const isActive = node.status === 'playing' || node.status === 'connected';
+    const strokeColor = isActive ? '#10b981' : '#64748b';
+
+    svgHtml += `
+      <g class="topo-node-group" style="cursor: pointer;" data-camera-id="${escapeHtml(node.camera_id)}">
+        <circle cx="${c.x}" cy="${c.y}" r="17" fill="#0f172a" stroke="${strokeColor}" stroke-width="2.2" />
+        <circle cx="${c.x}" cy="${c.y}" r="21" fill="none" stroke="${strokeColor}" stroke-width="0.8" opacity="0.3" />
+        <text x="${c.x}" y="${c.y + 3.5}" fill="#f8fafc" font-size="9" font-family="monospace" font-weight="700" text-anchor="middle">
+          ${node.camera_id.replace('CAM_', 'C')}
+        </text>
+      </g>
+    `;
+  });
+
+  svg.innerHTML = svgHtml;
+}
+
+function renderCorrelationSequences(events) {
+  const container = document.getElementById('correlation-sequences-container');
+  if (!container) return;
+
+  if (!events || events.length === 0) {
+    container.innerHTML = `
+      <div style="padding: 1.5rem; text-align: center; color: var(--text-muted); font-size: 0.78rem; border: 1px dashed var(--border-subtle); border-radius: var(--radius-sm);">
+        ⏳ No activity sequence correlations detected across current monitoring window.
+      </div>
+    `;
+    return;
+  }
+
+  const statusMap = {
+    POSSIBLE_SEQUENCE: { class: 'seq-possible', border: 'seq-border-possible', label: 'POSSIBLE' },
+    INCOMPLETE_SEQUENCE: { class: 'seq-incomplete', border: 'seq-border-incomplete', label: 'INCOMPLETE' },
+    COMPLETED_SEQUENCE: { class: 'seq-completed', border: 'seq-border-completed', label: 'COMPLETED' },
+    EXPIRED_SEQUENCE: { class: 'seq-expired', border: 'seq-border-expired', label: 'EXPIRED' },
+  };
+
+  let html = '';
+  events.forEach((ev) => {
+    const stInfo = statusMap[ev.sequence_status] || { class: 'seq-possible', border: 'seq-border-possible', label: ev.sequence_status };
+    const score = Number(ev.correlation_score || 0);
+    const scoreClass = score >= 75 ? 'score-high' : score >= 50 ? 'score-med' : 'score-low';
+
+    // Camera hops display
+    const hops = (ev.camera_sequence || [ev.camera_id || 'CAM_01']).map((cam) =>
+      `<span class="hop-tag">${escapeHtml(cam)}</span>`
+    ).join('<span class="hop-arrow">➔</span>');
+
+    // Score breakdown percentages for mini-bar
+    const bk = ev.score_breakdown || {};
+    const tScore = Number(bk.temporal_proximity_score ?? bk.temporal_proximity ?? 25);
+    const eScore = Number(bk.energy_similarity_score ?? bk.energy_similarity ?? 25);
+    const dScore = Number(bk.duration_consistency_score ?? bk.duration_consistency ?? 25);
+    const aScore = Number(bk.anomaly_synergy_score ?? bk.anomaly_synergy ?? 25);
+    const sum = (tScore + eScore + dScore + aScore) || 1;
+    const wT = Math.round((tScore / sum) * 100);
+    const wE = Math.round((eScore / sum) * 100);
+    const wD = Math.round((dScore / sum) * 100);
+    const wA = 100 - (wT + wE + wD);
+
+    const timeStr = ev.start_time ? ev.start_time.substring(11, 19) : '--:--:--';
+    const ackBtnHtml = !ev.is_acknowledged
+      ? `<button class="filter-btn btn-ack-corr" data-event-id="${escapeHtml(ev.event_id)}" style="padding: 0.15rem 0.55rem; font-size: 0.68rem; color: #10b981; border-color: rgba(16, 185, 129, 0.4);" title="Acknowledge this cross-camera sequence">
+           ✓ Acknowledge
+         </button>`
+      : `<span style="font-size: 0.68rem; color: var(--text-muted); font-family: var(--font-mono);">✓ Ack by ${escapeHtml(ev.acknowledged_by || 'Operator')}</span>`;
+
+    html += `
+      <div class="sequence-item ${stInfo.border}" data-event-id="${escapeHtml(ev.event_id)}">
+        <div class="sequence-row-main">
+          <div class="sequence-hops">
+            ${hops}
+          </div>
+          <div style="display: flex; align-items: center; gap: 0.5rem;">
+            <span class="seq-status-pill ${stInfo.class}">● ${stInfo.label}</span>
+            <div class="sequence-score ${scoreClass}">
+              ${score.toFixed(1)} <span style="font-size: 0.68rem; color: var(--text-muted);">/100</span>
+            </div>
+          </div>
+        </div>
+
+        <div style="display: flex; justify-content: space-between; align-items: center; font-size: 0.72rem; color: var(--text-secondary); flex-wrap: wrap; gap: 0.4rem;" class="mono">
+          <div>
+            <span>${timeStr}</span>
+            <span style="color: var(--text-muted); margin: 0 0.25rem;">•</span>
+            <span>Duration: ${(ev.duration_seconds || 0).toFixed(1)}s</span>
+            <span style="color: var(--text-muted); margin: 0 0.25rem;">•</span>
+            <span>${escapeHtml(ev.direction_description || 'Sector Handover')}</span>
+          </div>
+          <div style="display: flex; align-items: center; gap: 0.5rem;">
+            ${ackBtnHtml}
+          </div>
+        </div>
+
+        <!-- 4-component Score Breakdown bar -->
+        <div class="sequence-breakdown-bar" title="Temporal Proximity (${tScore.toFixed(0)}), Energy Similarity (${eScore.toFixed(0)}), Duration Consistency (${dScore.toFixed(0)}), Anomaly Synergy (${aScore.toFixed(0)})">
+          <div class="breakdown-seg-temporal" style="width: ${wT}%;"></div>
+          <div class="breakdown-seg-energy" style="width: ${wE}%;"></div>
+          <div class="breakdown-seg-duration" style="width: ${wD}%;"></div>
+          <div class="breakdown-seg-anomaly" style="width: ${wA}%;"></div>
+        </div>
+      </div>
+    `;
+  });
+
+  container.innerHTML = html;
+
+  // Attach acknowledge event handlers
+  const ackBtns = container.querySelectorAll('.btn-ack-corr');
+  ackBtns.forEach((btn) => {
+    btn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      const eventId = btn.getAttribute('data-event-id');
+      await handleAcknowledgeCorrelationEvent(eventId, btn);
+    });
+  });
+}
+
+async function handleAcknowledgeCorrelationEvent(eventId, btn) {
+  if (!eventId) return;
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = '...';
+  }
+  try {
+    const res = await fetch(`/api/live/analytics/correlation/events/${encodeURIComponent(eventId)}/acknowledge`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ acknowledged_by: 'Operator' }),
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    showToast(`Sequence ${eventId} acknowledged`, 'success');
+    await loadCorrelationData();
+  } catch (err) {
+    showToast(`Failed to acknowledge sequence: ${err.message}`, 'error');
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function openTopologyModal() {
+  const modal = document.getElementById('topology-config-modal');
+  if (!modal) return;
+  modal.style.display = 'flex';
+  await loadTopologyModalEdges();
+}
+
+function closeTopologyModal() {
+  const modal = document.getElementById('topology-config-modal');
+  if (modal) modal.style.display = 'none';
+}
+
+async function loadTopologyModalEdges() {
+  const list = document.getElementById('modal-topology-edges-list');
+  if (!list) return;
+
+  try {
+    const res = await fetch('/api/live/analytics/correlation/topology');
+    if (!res.ok) return;
+    const data = await res.json();
+    const edges = data.edges || [];
+
+    if (edges.length === 0) {
+      list.innerHTML = `<div style="text-align: center; color: var(--text-muted); font-size: 0.75rem; padding: 0.5rem;">No topology links configured.</div>`;
+      return;
+    }
+
+    list.innerHTML = edges.map((e) => `
+      <div style="background: rgba(15, 23, 42, 0.6); border: 1px solid var(--border-subtle); border-radius: 4px; padding: 0.35rem 0.6rem; display: flex; justify-content: space-between; align-items: center; font-size: 0.75rem;">
+        <div class="mono" style="display: flex; align-items: center; gap: 0.4rem;">
+          <strong style="color: var(--text-primary);">${escapeHtml(e.source_camera_id)}</strong>
+          <span style="color: #06b6d4;">➔</span>
+          <strong style="color: var(--text-primary);">${escapeHtml(e.target_camera_id)}</strong>
+          <span style="color: var(--text-muted); font-size: 0.7rem;">[${e.min_travel_time_sec}s – ${e.max_travel_time_sec}s]</span>
+          <span style="color: #f59e0b; font-size: 0.7rem;">(${Math.round(e.confidence * 100)}%)</span>
+        </div>
+        <button class="filter-btn btn-delete-edge" data-edge-id="${escapeHtml(e.relationship_id)}" style="color: #f97316; border-color: rgba(249, 115, 22, 0.4); padding: 0.1rem 0.4rem; font-size: 0.65rem;" title="Remove this link">
+          ✕ Remove
+        </button>
+      </div>
+    `).join('');
+
+    const delBtns = list.querySelectorAll('.btn-delete-edge');
+    delBtns.forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const edgeId = btn.getAttribute('data-edge-id');
+        if (!edgeId) return;
+        try {
+          const dRes = await fetch(`/api/live/analytics/correlation/topology/${encodeURIComponent(edgeId)}`, { method: 'DELETE' });
+          if (!dRes.ok) throw new Error(`HTTP ${dRes.status}`);
+          showToast(`Link ${edgeId} removed`, 'info');
+          await loadTopologyModalEdges();
+          await loadCorrelationData();
+        } catch (err) {
+          showToast(`Failed to delete link: ${err.message}`, 'error');
+        }
+      });
+    });
+  } catch (err) {
+    list.innerHTML = `<div style="color: #f97316; font-size: 0.75rem;">Failed to load topology edges.</div>`;
+  }
+}
+
+async function handleAddTopologyEdgeSubmit(e) {
+  e.preventDefault();
+  const src = document.getElementById('topo-source-cam')?.value?.trim();
+  const tgt = document.getElementById('topo-target-cam')?.value?.trim();
+  const minT = parseFloat(document.getElementById('topo-min-time')?.value) || 2.0;
+  const maxT = parseFloat(document.getElementById('topo-max-time')?.value) || 30.0;
+  const conf = parseFloat(document.getElementById('topo-confidence')?.value) || 0.85;
+  const bidi = document.getElementById('topo-bidirectional')?.checked || false;
+
+  if (!src || !tgt) {
+    showToast('Source and Target camera IDs are required', 'error');
+    return;
+  }
+  if (src === tgt) {
+    showToast('Source and Target cameras cannot be identical', 'error');
+    return;
+  }
+  if (minT >= maxT) {
+    showToast('Max travel time must be strictly greater than min travel time', 'error');
+    return;
+  }
+
+  try {
+    const payload = {
+      source_camera_id: src,
+      target_camera_id: tgt,
+      relationship_type: 'ADJACENT_SECTOR',
+      min_travel_time_seconds: minT,
+      max_travel_time_seconds: maxT,
+      confidence: conf,
+      bidirectional: bidi,
+      notes: `${src} to ${tgt} link`,
+    };
+
+    const res = await fetch('/api/live/analytics/correlation/topology', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      const err = await res.json();
+      throw new Error(err.detail || `HTTP ${res.status}`);
+    }
+
+    showToast(`Topology link ${src} ➔ ${tgt} saved`, 'success');
+    await loadTopologyModalEdges();
+    await loadCorrelationData();
+  } catch (err) {
+    showToast(`Failed to save link: ${err.message}`, 'error');
   }
 }
