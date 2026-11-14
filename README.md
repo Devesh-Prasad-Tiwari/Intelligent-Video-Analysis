@@ -262,6 +262,30 @@ Lowest threshold achieving false-alert rate $\le 2.0$ / hr is **$z = 3.0$** ($0.
 
 ---
 
+### Stage 12.1 — Live Surveillance Camera Management Foundation
+
+Stage 12.1 introduces enterprise CCTV and IP stream lifecycle management using OpenCV and SQLite.
+
+#### Features
+- **Independent Stream Lifecycles**: Each camera runs in an isolated worker thread (`CameraStreamWorker`). A timeout or disconnection on one camera never blocks or crashes other streams.
+- **RTSP Password Protection**: All RTSP/HTTP URLs containing credentials (`rtsp://user:pass@host/live`) are masked as `rtsp://user:****@host/live` across all REST API responses and logging.
+- **Automatic Reconnection**: Reconnection loop with exponential backoff on frame signal loss or connection failure.
+- **Resource Safety**: Guaranteed release of `cv2.VideoCapture` descriptors on disconnect, camera deletion, and application shutdown.
+- **SQLite Registry**: Camera configurations and telemetry (`status`, `resolution`, `fps`, `last_seen`) persist in `data/reviews.db`.
+
+#### REST Endpoints
+| Method | Path | Description |
+|---|---|---|
+| `GET` | `/api/live/cameras` | List all registered cameras, online/offline counts, and masked URLs |
+| `POST` | `/api/live/cameras` | Register a new surveillance camera (validates slug ID and stream URL) |
+| `PUT` | `/api/live/cameras/{camera_id}` | Update camera label, stream URL, or location description |
+| `DELETE` | `/api/live/cameras/{camera_id}` | Disconnect and remove camera from SQLite registry |
+| `POST` | `/api/live/cameras/{camera_id}/connect` | Connect to camera RTSP stream in background thread |
+| `POST` | `/api/live/cameras/{camera_id}/disconnect` | Safely disconnect camera stream and release resources |
+| `GET` | `/api/live/cameras/{camera_id}/status` | Query real-time stream status, resolution, and telemetry |
+
+---
+
 ## Segmentation rules
 
 | Parameter         | Value                                  |

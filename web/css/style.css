@@ -524,6 +524,30 @@ code, pre, .mono {
   border: 1px solid rgba(139, 92, 246, 0.3);
 }
 
+.status-pill.connected {
+  background: var(--color-success-subtle);
+  color: var(--color-success);
+  border: 1px solid rgba(16, 185, 129, 0.4);
+}
+
+.status-pill.connecting {
+  background: var(--color-warning-subtle);
+  color: var(--color-warning);
+  border: 1px solid rgba(245, 158, 11, 0.4);
+}
+
+.status-pill.disconnected {
+  background: var(--bg-input);
+  color: var(--text-muted);
+  border: 1px solid var(--border-subtle);
+}
+
+.status-pill.error {
+  background: var(--color-danger-subtle);
+  color: var(--color-danger);
+  border: 1px solid rgba(239, 68, 68, 0.4);
+}
+
 .badge-broad {
   background: var(--color-warning-subtle);
   color: var(--color-warning);

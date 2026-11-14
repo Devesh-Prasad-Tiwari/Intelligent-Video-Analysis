@@ -8,6 +8,7 @@ import { renderReviewPage, handleReviewKeyboardShortcut } from './pages/review.j
 import { renderMetricsPage } from './pages/metrics.js';
 import { renderUmapPage } from './pages/umap.js';
 import { renderUploadPage } from './pages/upload.js';
+import { renderLivePage } from './pages/live.js';
 
 // Application State
 const state = {
@@ -204,6 +205,8 @@ function handleRoute() {
     renderUmapPage(appContainer);
   } else if (hash === 'upload') {
     renderUploadPage(appContainer);
+  } else if (hash === 'live') {
+    renderLivePage(appContainer);
   } else {
     // Placeholder for pages to be built in subsequent steps
     renderPlaceholder(appContainer, hash);

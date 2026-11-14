@@ -48,6 +48,13 @@ from sklearn.cluster import AgglomerativeClustering
 
 from api.analyzer import AnalysisEngine, OUTPUTS_DIR
 from api.live_monitor import LiveMonitor, ALERTS_DIR
+from api.camera_manager import (
+    camera_stream_manager,
+    CameraRegisterRequest,
+    CameraUpdateRequest,
+    mask_stream_url,
+    validate_camera_id,
+)
 
 log = logging.getLogger(__name__)
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
@@ -125,6 +132,20 @@ def init_db() -> None:
                 acknowledged INTEGER NOT NULL DEFAULT 0,
                 acknowledged_at TEXT,
                 reason TEXT
+            )
+        """)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS cameras (
+                camera_id TEXT PRIMARY KEY,
+                camera_name TEXT NOT NULL,
+                rtsp_url TEXT NOT NULL,
+                location_description TEXT,
+                status TEXT NOT NULL DEFAULT 'disconnected',
+                connection_timestamp TEXT,
+                last_seen TEXT,
+                resolution TEXT,
+                fps REAL,
+                created_at TEXT NOT NULL
             )
         """)
         conn.commit()
@@ -288,6 +309,12 @@ def startup_event() -> None:
 
 # Trigger initialization immediately on import
 startup_event()
+
+
+@app.on_event("shutdown")
+def shutdown_event() -> None:
+    """Graceful shutdown: release all active camera streams."""
+    camera_stream_manager.shutdown()
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -1177,6 +1204,128 @@ async def websocket_live_endpoint(websocket: WebSocket):
     except Exception as e:
         log.warning("WebSocket handler exception: %s", e)
         ws_manager.disconnect(websocket)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Live Camera Management Endpoints (Stage 12.1)
+# ─────────────────────────────────────────────────────────────────────────────
+
+@api_router.get("/live/cameras")
+def list_registered_cameras():
+    """List all registered surveillance cameras with live status and masked RTSP URLs."""
+    cams = camera_stream_manager.get_registered_cameras()
+    total = len(cams)
+    online = sum(1 for c in cams if c.get("status") == "connected")
+    offline = total - online
+    return {
+        "total_cameras": total,
+        "online_cameras": online,
+        "offline_cameras": offline,
+        "cameras": cams,
+    }
+
+
+@api_router.post("/live/cameras", status_code=201)
+def register_new_camera(req: CameraRegisterRequest):
+    """Register a new IP / RTSP camera in SQLite registry."""
+    existing = camera_stream_manager.repository.get_camera(req.camera_id)
+    if existing:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Camera with ID '{req.camera_id}' is already registered.",
+        )
+
+    created = camera_stream_manager.repository.add_camera(req)
+    created_copy = dict(created)
+    created_copy["rtsp_url"] = mask_stream_url(created_copy["rtsp_url"])
+    return {
+        "status": "success",
+        "message": f"Camera '{req.camera_id}' registered successfully.",
+        "camera": created_copy,
+    }
+
+
+@api_router.put("/live/cameras/{camera_id}")
+def update_camera_config(camera_id: str, req: CameraUpdateRequest):
+    """Update camera configuration (name, location, or RTSP URL)."""
+    try:
+        valid_cid = validate_camera_id(camera_id)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    updated = camera_stream_manager.repository.update_camera(valid_cid, req)
+    if not updated:
+        raise HTTPException(status_code=404, detail=f"Camera '{valid_cid}' not found.")
+
+    updated_copy = dict(updated)
+    updated_copy["rtsp_url"] = mask_stream_url(updated_copy["rtsp_url"])
+    return {
+        "status": "success",
+        "message": f"Camera '{valid_cid}' configuration updated.",
+        "camera": updated_copy,
+    }
+
+
+@api_router.delete("/live/cameras/{camera_id}")
+def delete_registered_camera(camera_id: str):
+    """Safely disconnect and permanently remove camera from registry."""
+    try:
+        valid_cid = validate_camera_id(camera_id)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    deleted = camera_stream_manager.delete_camera(valid_cid)
+    if not deleted:
+        raise HTTPException(status_code=404, detail=f"Camera '{valid_cid}' not found.")
+
+    return {
+        "status": "success",
+        "message": f"Camera '{valid_cid}' removed from registry.",
+    }
+
+
+@api_router.post("/live/cameras/{camera_id}/connect")
+def connect_camera_stream(camera_id: str):
+    """Initiate connection to camera stream in independent worker thread."""
+    try:
+        valid_cid = validate_camera_id(camera_id)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    try:
+        res = camera_stream_manager.connect_camera(valid_cid)
+        return res
+    except KeyError:
+        raise HTTPException(status_code=404, detail=f"Camera '{valid_cid}' not found.")
+
+
+@api_router.post("/live/cameras/{camera_id}/disconnect")
+def disconnect_camera_stream(camera_id: str):
+    """Safely disconnect camera stream and release resources."""
+    try:
+        valid_cid = validate_camera_id(camera_id)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    try:
+        res = camera_stream_manager.disconnect_camera(valid_cid)
+        return res
+    except KeyError:
+        raise HTTPException(status_code=404, detail=f"Camera '{valid_cid}' not found.")
+
+
+@api_router.get("/live/cameras/{camera_id}/status")
+def get_camera_stream_status(camera_id: str):
+    """Get real-time connection status and telemetry for specific camera."""
+    try:
+        valid_cid = validate_camera_id(camera_id)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    st = camera_stream_manager.get_camera_status(valid_cid)
+    if not st:
+        raise HTTPException(status_code=404, detail=f"Camera '{valid_cid}' not found.")
+    return st
 
 
 # ─────────────────────────────────────────────────────────────────────────────
