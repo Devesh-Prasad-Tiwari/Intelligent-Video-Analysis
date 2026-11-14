@@ -619,6 +619,101 @@ python -m pytest
 
 ---
 
+## Stage 12.3.2 — Motion Energy Calculation & Temporal Activity Analysis
+
+Stage 12.3.2 extends the Stage 12.3.1 motion detection pipeline into a quantitative temporal analytics engine that measures movement intensity, calculates multi-timeframe moving averages, classifies activity trends, and tracks continuous motion duration across all connected surveillance feeds.
+
+### 1. Motion Energy Calculation Engine (`api/motion_energy.py`)
+
+The quantitative motion energy is computed mathematically by `MotionEnergyCalculator`:
+- **Spatial Coverage ($S$)**: Ratio of changed pixels to frame area, scaled to $[0.0, 1.0]$:
+  $$S = \min\left(1.0, \frac{\text{motion\_percentage}}{20.0}\right)$$
+- **Motion Intensity ($I$)**: Normalized average difference of active pixels:
+  $$I = \frac{\text{mean\_difference}}{255.0}$$
+- **Normalized Motion Energy ($E$)**: Monotonic, strictly bounded score in $[0.0, 100.0]$:
+  $$E = \min\left(100.0, (0.6 \times S + 0.4 \times I) \times 100.0\right)$$
+- **Spatial Region Metrics**: Contour count, total contour area, largest region area, average region area, and region spatial density ($\text{total\_area} / \text{frame\_area}$).
+- **Intensity Classification (Configurable 4-Tier)**:
+  - `Minimal`: $0.0 \le E \le 5.0$ (Emerald Green `#10b981`)
+  - `Low`: $5.0 < E \le 20.0$ (Cyan `#06b6d4`)
+  - `Moderate`: $20.0 < E \le 50.0$ (Amber `#f59e0b`)
+  - `High`: $50.0 < E \le 100.0$ (Vibrant Orange `#f97316`)
+  > **Strict Design Rule**: High motion energy is styled with orange `#f97316`. Red (`#ef4444`) is strictly reserved for hardware/stream errors and is never used for motion levels to prevent false alarm perception.
+
+### 2. Temporal Activity Analyzer (`api/motion_energy.py`)
+
+The `TemporalActivityAnalyzer` maintains independent rolling activity histories per camera:
+- **Bounded Rolling History**: Thread-safe `collections.deque` capped at 300 samples (~60 seconds at $5 \text{ FPS}$). Memory is strictly $O(1)$ bounded.
+- **Moving Averages**: Rolling averages computed across 5s, 15s, 30s, and 60s windows:
+  $$\text{MA}_{w} = \frac{1}{|S_w|} \sum_{s \in S_w} E_s \quad \text{where } (t_{\text{now}} - t_s) \le w$$
+- **Activity Trend Classification**:
+  - `INCREASING` ($\uparrow$): $\text{MA}_{5s} - \text{MA}_{15s} \ge 2.5$
+  - `DECREASING` ($\downarrow$): $\text{MA}_{5s} - \text{MA}_{15s} \le -2.5$
+  - `STABLE` ($\rightarrow$): $|\text{MA}_{5s} - \text{MA}_{15s}| < 2.5$
+  - `INSUFFICIENT_DATA` ($\text{—}$): Fewer than 10 samples in buffer.
+- **Duration Tracking**:
+  - `continuous_motion_duration`: Active seconds of contiguous movement (resets to 0.0s when motion ceases).
+  - `active_time_60s`: Total active time within the 60s window.
+  - `state_transitions`: Count of transitions between clean and active states.
+- **Statistical Variability**: Mean energy, standard deviation, minimum, maximum, and energy range ($E_{\max} - E_{\min}$).
+
+### 3. REST API Endpoints
+
+| Endpoint | Method | Description |
+|---|---|---|
+| `/api/live/cameras/{camera_id}/motion-energy` | `GET` | Current motion percentage, normalized energy score (0–100), intensity classification, and spatial region stats. |
+| `/api/live/cameras/{camera_id}/activity-history?window={15\|30\|60}` | `GET` | Chronological array of timestamped activity samples for the requested time window. |
+| `/api/live/cameras/{camera_id}/activity-summary` | `GET` | Moving averages (5s, 15s, 30s, 60s), activity trend, duration metrics, and variability statistics. |
+| `/api/live/analytics/system-summary` | `GET` | System-wide aggregates: average energy, active feeds count, highest activity camera, increasing activity count. |
+| `/api/live/analytics/history/reset` | `POST` | Safely resets activity history for a specific camera or all cameras without restarting video streams. |
+
+### 4. Live Monitor UI Enhancements
+
+- **System-Wide Analytics Summary Panel**: 4 KPI cards displaying Average System Motion Energy, Active Movement Feeds, Highest Activity Camera, and Increasing Activity Trend Feeds.
+- **Enhanced Camera Cards**:
+  - Normalized Motion Energy Progress Bar ($0\text{--}100\%$) with dynamic intensity color fill.
+  - Quantitative energy value, intensity pill (`Minimal`, `Low`, `Moderate`, `High`), trend badge, and continuous movement duration timer.
+  - Dedicated `📊 Stats` button opening the Detailed Camera Analytics Modal.
+- **Temporal Activity Timeline (`#temporal-plotly-chart`)**:
+  - Interactive rolling Plotly timeline with dark theme styling.
+  - Feed selector dropdown ("All Active Cameras" or specific single feed).
+  - Window selector pills (`15s`, `30s`, `60s`) and global history reset button.
+- **Detailed Camera Analytics Modal (`#camera-analytics-modal`)**:
+  - Deep-dive telemetry: current energy, intensity, trend, continuous motion, active time in 60s.
+  - Moving averages grid (5s, 15s, 30s, 60s).
+  - Statistical variability table (mean, std dev, min, max, range).
+  - Embedded mini Plotly history chart displaying 60s trajectory.
+  - Per-camera history reset button.
+
+### 5. Automated Verification & Benchmarks
+
+- **Automated Tests**: 107 tests passing (`tests/test_motion_energy.py`, `tests/test_temporal_activity.py`, `tests/test_motion_detector.py`, etc.).
+- **Benchmarking Across 9 Simulated Feeds**:
+  - Baseline CPU (Streaming only): $11.0\%$ system load.
+  - Active CPU (Streaming + Temporal Analytics): $19.0\%$ system load.
+  - Memory: $1001.2 \text{ MB}$ total Python working set memory (bounded deque prevents memory growth).
+  - Activity Summary Request Latency: **$3.19 \text{ ms}$** per camera.
+- **Responsive Viewport Verification**: Verified zero horizontal overflow across 5 standard resolutions ($1920\times 1080$, $1366\times 768$, $1024\times 768$, $768\times 1024$, $390\times 844$).
+- **Console Log Verification**: 0 severe browser console errors.
+- **Artifact Screenshots Captured**:
+  - `docs/screenshots/24_motion_energy_camera_cards.png`
+  - `docs/screenshots/25_temporal_activity_chart.png`
+  - `docs/screenshots/26_camera_activity_details.png`
+  - `docs/screenshots/27_nine_camera_analytics_dashboard.png`
+
+```powershell
+# Run Stage 12.3.2 unit tests
+python -m pytest tests/test_motion_energy.py tests/test_temporal_activity.py -v
+
+# Run verification & performance benchmark
+python scripts/verify_temporal_analytics.py
+
+# Run full test suite (107 tests)
+python -m pytest
+```
+
+---
+
 ## Citation
 
 ```

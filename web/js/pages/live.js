@@ -34,6 +34,10 @@ let liveState = {
   analyticsPollTimer: null,
   analyticsPreviewCameraId: null,
   analyticsPreviewType: 'annotated',
+  selectedChartCameraId: 'all', // 'all' or specific camera ID
+  chartWindowSeconds: 60,
+  detailedModalCameraId: null,
+  systemSummary: null,
 };
 
 export async function renderLivePage(container) {
@@ -211,6 +215,77 @@ export async function renderLivePage(container) {
           </button>
         </div>
       </div>
+
+      <!-- System-wide Analytics Summary (Stage 12.3.2) -->
+      <div class="system-analytics-grid" id="system-analytics-kpi-grid">
+        <div class="system-kpi-card">
+          <span class="system-kpi-label">Avg System Motion Energy</span>
+          <div class="system-kpi-val">
+            <span id="sys-kpi-avg-energy" style="color: var(--color-cyan);">0.0</span>
+            <span style="font-size: 0.72rem; color: var(--text-muted);">/ 100</span>
+          </div>
+        </div>
+        <div class="system-kpi-card">
+          <span class="system-kpi-label">Active Movement Feeds</span>
+          <div class="system-kpi-val">
+            <span id="sys-kpi-active-cams" style="color: #f59e0b;">0</span>
+            <span id="sys-kpi-total-cams" style="font-size: 0.72rem; color: var(--text-muted);">/ 0 active</span>
+          </div>
+        </div>
+        <div class="system-kpi-card">
+          <span class="system-kpi-label">Highest Activity Camera</span>
+          <div class="system-kpi-val" style="font-size: 0.92rem;">
+            <span id="sys-kpi-highest-cam" style="color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">None</span>
+          </div>
+        </div>
+        <div class="system-kpi-card">
+          <span class="system-kpi-label">Increasing Activity Trend</span>
+          <div class="system-kpi-val">
+            <span id="sys-kpi-increasing-cams" style="color: #10b981;">0</span>
+            <span style="font-size: 0.72rem; color: var(--text-muted);">feeds</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Temporal Activity Analysis Chart (Stage 12.3.2) -->
+    <section class="demo-control-panel" id="temporal-chart-panel" style="margin-top: 1rem; border-color: rgba(168, 85, 247, 0.25);">
+      <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.75rem; margin-bottom: 0.75rem;">
+        <div style="display: flex; align-items: center; gap: 0.6rem;">
+          <span style="font-size: 1.25rem;">📈</span>
+          <div>
+            <div style="font-weight: 700; font-size: 0.92rem; color: var(--text-primary);">
+              Temporal Motion Energy Timeline
+            </div>
+            <span style="font-size: 0.72rem; color: var(--text-muted);">
+              Rolling historical activity window (0–100 energy score) across active CCTV feeds.
+            </span>
+          </div>
+        </div>
+
+        <!-- Controls: Camera Selector & Window Selector & Reset -->
+        <div style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
+          <div style="display: flex; align-items: center; gap: 0.35rem;">
+            <label for="select-chart-camera" style="font-size: 0.72rem; color: var(--text-muted);">Feed:</label>
+            <select id="select-chart-camera" class="form-input" style="padding: 0.2rem 0.5rem; font-size: 0.75rem; min-width: 150px; background: var(--bg-surface); color: var(--text-primary); border: 1px solid var(--border-subtle); border-radius: var(--radius-sm);">
+              <option value="all">All Active Cameras</option>
+            </select>
+          </div>
+
+          <div class="speed-pill-group" id="chart-window-pills">
+            <button class="speed-pill chart-win-btn" data-window="15" title="15-second window">15s</button>
+            <button class="speed-pill chart-win-btn" data-window="30" title="30-second window">30s</button>
+            <button class="speed-pill chart-win-btn active" data-window="60" title="60-second window">60s</button>
+          </div>
+
+          <button id="btn-chart-reset-history" class="filter-btn" style="padding: 0.25rem 0.6rem; font-size: 0.72rem; color: var(--text-muted);" title="Reset temporal activity history across all cameras">
+            🔄 Reset History
+          </button>
+        </div>
+      </div>
+
+      <!-- Plotly Chart Container -->
+      <div id="temporal-plotly-chart" style="width: 100%; height: 220px; border-radius: var(--radius-sm); overflow: hidden; background: #07090e; border: 1px solid var(--border-subtle);"></div>
     </section>
 
     <!-- Surveillance Grid Section -->
@@ -451,6 +526,85 @@ export async function renderLivePage(container) {
         </div>
       </div>
     </div>
+
+    <!-- Detailed Camera Analytics Modal (Stage 12.3.2) -->
+    <div id="camera-analytics-modal" class="modal-backdrop" style="display: none;">
+      <div class="modal-card" style="max-width: 680px; width: 95%;">
+        <div class="modal-header">
+          <div style="display: flex; align-items: center; gap: 0.6rem;">
+            <span style="font-size: 1.25rem;">📊</span>
+            <h3 id="modal-analytics-title" style="margin: 0; font-size: 1.05rem; color: var(--text-primary);">Camera Temporal Activity</h3>
+            <span id="modal-analytics-cid" class="mono" style="font-size: 0.72rem; background: var(--bg-surface); padding: 0.15rem 0.45rem; border-radius: var(--radius-sm); border: 1px solid var(--border-subtle); color: var(--color-cyan);">CAM_01</span>
+          </div>
+          <button class="toast-close" id="btn-close-camera-analytics-modal" aria-label="Close modal">&times;</button>
+        </div>
+        <div class="modal-body" style="display: flex; flex-direction: column; gap: 0.85rem; padding: 0.75rem 0;">
+          <!-- Top Metric Cards -->
+          <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.5rem;">
+            <div class="system-kpi-card">
+              <span class="system-kpi-label">Current Energy</span>
+              <div class="system-kpi-val" style="font-size: 1.2rem;">
+                <span id="modal-kpi-energy" style="color: var(--color-cyan);">0.0</span>
+                <span id="modal-kpi-intensity" class="intensity-pill intensity-minimal" style="font-size: 0.62rem; padding: 0.05rem 0.3rem;">Minimal</span>
+              </div>
+            </div>
+            <div class="system-kpi-card">
+              <span class="system-kpi-label">Activity Trend</span>
+              <div class="system-kpi-val" style="font-size: 0.95rem;">
+                <span id="modal-kpi-trend" class="trend-badge trend-stable">→ STABLE</span>
+              </div>
+            </div>
+            <div class="system-kpi-card">
+              <span class="system-kpi-label">Continuous Motion</span>
+              <div class="system-kpi-val" style="font-size: 1.2rem;">
+                <span id="modal-kpi-duration" style="color: var(--text-primary);">0.0s</span>
+              </div>
+            </div>
+            <div class="system-kpi-card">
+              <span class="system-kpi-label">Active Time (60s)</span>
+              <div class="system-kpi-val" style="font-size: 1.2rem;">
+                <span id="modal-kpi-active60" style="color: var(--text-primary);">0.0s</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Moving Averages Row -->
+          <div style="background: var(--bg-base); padding: 0.65rem 0.85rem; border-radius: var(--radius-sm); border: 1px solid var(--border-subtle);">
+            <div style="font-size: 0.75rem; font-weight: 600; color: var(--text-secondary); margin-bottom: 0.35rem;">Moving Averages (Energy Score 0–100)</div>
+            <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 0.5rem; text-align: center;">
+              <div><div style="font-size: 0.65rem; color: var(--text-muted);">5-sec MA</div><div id="modal-ma-5s" class="mono" style="font-weight: 700; color: var(--color-cyan);">0.0</div></div>
+              <div><div style="font-size: 0.65rem; color: var(--text-muted);">15-sec MA</div><div id="modal-ma-15s" class="mono" style="font-weight: 700; color: var(--color-cyan);">0.0</div></div>
+              <div><div style="font-size: 0.65rem; color: var(--text-muted);">30-sec MA</div><div id="modal-ma-30s" class="mono" style="font-weight: 700; color: var(--color-cyan);">0.0</div></div>
+              <div><div style="font-size: 0.65rem; color: var(--text-muted);">60-sec MA</div><div id="modal-ma-60s" class="mono" style="font-weight: 700; color: var(--color-cyan);">0.0</div></div>
+            </div>
+          </div>
+
+          <!-- Variability Metrics Row -->
+          <div style="background: var(--bg-base); padding: 0.65rem 0.85rem; border-radius: var(--radius-sm); border: 1px solid var(--border-subtle);">
+            <div style="font-size: 0.75rem; font-weight: 600; color: var(--text-secondary); margin-bottom: 0.35rem;">Statistical Variability (60-sec Rolling Window)</div>
+            <div style="display: grid; grid-template-columns: repeat(5, 1fr); gap: 0.5rem; text-align: center;" class="mono">
+              <div><div style="font-size: 0.65rem; color: var(--text-muted);">Mean</div><div id="modal-var-mean" style="font-weight: 600;">0.0</div></div>
+              <div><div style="font-size: 0.65rem; color: var(--text-muted);">Std Dev</div><div id="modal-var-std" style="font-weight: 600;">0.0</div></div>
+              <div><div style="font-size: 0.65rem; color: var(--text-muted);">Min</div><div id="modal-var-min" style="font-weight: 600;">0.0</div></div>
+              <div><div style="font-size: 0.65rem; color: var(--text-muted);">Max</div><div id="modal-var-max" style="font-weight: 600;">0.0</div></div>
+              <div><div style="font-size: 0.65rem; color: var(--text-muted);">Range</div><div id="modal-var-range" style="font-weight: 600;">0.0</div></div>
+            </div>
+          </div>
+
+          <!-- Mini Plotly Chart in Modal -->
+          <div id="modal-camera-chart" style="width: 100%; height: 180px; border-radius: var(--radius-sm); overflow: hidden; background: #07090e; border: 1px solid var(--border-subtle);"></div>
+
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 0.3rem;">
+            <button id="btn-modal-reset-history" class="filter-btn" style="color: var(--color-danger); border-color: rgba(239,68,68,0.4); font-size: 0.72rem;" title="Reset rolling activity history for this camera">
+              🔄 Reset History for this Camera
+            </button>
+            <button id="btn-close-camera-modal-bottom" class="btn-primary" style="padding: 0.35rem 1rem; font-size: 0.78rem;">
+              Close
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
   `;
 
   // Attach event handlers
@@ -589,6 +743,46 @@ function setupLivePageEvents(container) {
     });
   }
 
+  // Temporal Timeline & Detailed Modal Handlers (Stage 12.3.2)
+  const selectChartCam = container.querySelector('#select-chart-camera');
+  if (selectChartCam) {
+    selectChartCam.addEventListener('change', (e) => {
+      liveState.selectedChartCameraId = e.target.value;
+      updateTemporalChart();
+    });
+  }
+
+  const chartWinPills = container.querySelectorAll('#chart-window-pills .chart-win-btn');
+  chartWinPills.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      chartWinPills.forEach((b) => b.classList.remove('active'));
+      btn.classList.add('active');
+      liveState.chartWindowSeconds = parseInt(btn.getAttribute('data-window'), 10) || 60;
+      updateTemporalChart();
+    });
+  });
+
+  const resetChartBtn = container.querySelector('#btn-chart-reset-history');
+  if (resetChartBtn) {
+    resetChartBtn.addEventListener('click', handleResetAllHistory);
+  }
+
+  const closeCamModalBtn = container.querySelector('#btn-close-camera-analytics-modal');
+  const closeCamModalBottom = container.querySelector('#btn-close-camera-modal-bottom');
+  const camModalBackdrop = container.querySelector('#camera-analytics-modal');
+  const modalResetBtn = container.querySelector('#btn-modal-reset-history');
+
+  if (closeCamModalBtn) closeCamModalBtn.addEventListener('click', closeCameraAnalyticsModal);
+  if (closeCamModalBottom) closeCamModalBottom.addEventListener('click', closeCameraAnalyticsModal);
+  if (camModalBackdrop) {
+    camModalBackdrop.addEventListener('click', (e) => {
+      if (e.target === camModalBackdrop) closeCameraAnalyticsModal();
+    });
+  }
+  if (modalResetBtn) {
+    modalResetBtn.addEventListener('click', () => handleResetCameraHistory(liveState.detailedModalCameraId));
+  }
+
   window.addEventListener('keydown', handleGlobalKeyDown);
 
   if (refreshBtn) {
@@ -610,6 +804,7 @@ function handleGlobalKeyDown(e) {
     closeDemoModal();
     closeChangeSourceModal();
     closeAnalyticsPreviewModal();
+    closeCameraAnalyticsModal();
   }
 }
 
@@ -676,6 +871,7 @@ async function loadCamerasData() {
 
     // Update demo control panel telemetry
     updateDemoTelemetryStrip();
+    populateChartCameraDropdown();
 
     if (container) {
       updateCamerasGrid(container, liveState.cameras, previousCameras);
@@ -979,17 +1175,44 @@ function renderCameraCardHtml(cam) {
                </div>`
         }
 
-        <!-- Motion Analytics Telemetry Row -->
-        <div class="camera-footer-row-motion" id="motion-row-${cam.camera_id}" style="display: flex; align-items: center; justify-content: space-between; gap: 0.4rem; font-size: 0.7rem; background: var(--bg-base); padding: 0.25rem 0.5rem; border-radius: var(--radius-sm); border: 1px solid var(--border-subtle);">
-          <div style="display: flex; align-items: center; gap: 0.35rem; color: var(--text-secondary);" class="mono">
-            <span>⚡</span>
-            <span id="motion-pct-${cam.camera_id}" style="font-weight: 600;">Motion: 0.0%</span>
-            <span style="color: var(--text-muted);" id="motion-cnt-${cam.camera_id}">(0 reg)</span>
-            <span style="color: var(--color-cyan);" id="motion-fps-${cam.camera_id}">@ 0.0 fps</span>
+        <!-- Motion Analytics Telemetry Row (Stage 12.3.1 & Stage 12.3.2) -->
+        <div class="camera-footer-row-motion" id="motion-row-${cam.camera_id}" style="display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.7rem; background: var(--bg-base); padding: 0.3rem 0.5rem; border-radius: var(--radius-sm); border: 1px solid var(--border-subtle);">
+          <!-- Top row: Percentage & preview / details buttons -->
+          <div style="display: flex; align-items: center; justify-content: space-between; gap: 0.35rem;">
+            <div style="display: flex; align-items: center; gap: 0.35rem; color: var(--text-secondary);" class="mono">
+              <span>⚡</span>
+              <span id="motion-pct-${cam.camera_id}" style="font-weight: 600;">Motion: 0.0%</span>
+              <span style="color: var(--text-muted);" id="motion-cnt-${cam.camera_id}">(0 reg)</span>
+              <span style="color: var(--color-cyan);" id="motion-fps-${cam.camera_id}">@ 0.0 fps</span>
+            </div>
+            <div style="display: flex; align-items: center; gap: 0.25rem;">
+              <button class="filter-btn btn-analytics-preview" data-camera-id="${cam.camera_id}" style="padding: 0.12rem 0.35rem; font-size: 0.65rem; color: var(--color-cyan); border-color: rgba(6, 182, 212, 0.4);" title="View real-time motion bounding boxes and mask">
+                🎯 Preview
+              </button>
+              <button class="filter-btn btn-camera-analytics" data-camera-id="${cam.camera_id}" style="padding: 0.12rem 0.35rem; font-size: 0.65rem; color: #a855f7; border-color: rgba(168, 85, 247, 0.4);" title="Inspect temporal activity and moving averages">
+                📊 Stats
+              </button>
+            </div>
           </div>
-          <button class="filter-btn btn-analytics-preview" data-camera-id="${cam.camera_id}" style="padding: 0.12rem 0.45rem; font-size: 0.68rem; color: var(--color-cyan); border-color: rgba(6, 182, 212, 0.4);" title="View real-time motion bounding boxes and mask">
-            🎯 Preview
-          </button>
+
+          <!-- Progress Bar: Normalized Motion Energy (0-100) -->
+          <div class="motion-energy-bar-wrap">
+            <div id="motion-energy-bar-${cam.camera_id}" class="motion-energy-bar" style="width: 0%; background: #10b981;"></div>
+          </div>
+
+          <!-- Quantitative Energy & Trend Row -->
+          <div class="camera-footer-row-energy" id="energy-row-${cam.camera_id}" style="display: flex; align-items: center; justify-content: space-between; gap: 0.35rem; font-size: 0.67rem; font-family: var(--font-mono);">
+            <div style="display: flex; align-items: center; gap: 0.35rem;">
+              <span style="color: var(--text-muted);">Energy:</span>
+              <span id="motion-energy-val-${cam.camera_id}" style="font-weight: 700; color: #10b981;">0.0</span>
+              <span id="motion-intensity-badge-${cam.camera_id}" class="intensity-pill intensity-minimal" style="font-size: 0.62rem; padding: 0.05rem 0.35rem; border-radius: 3px;">Minimal</span>
+            </div>
+            <div style="display: flex; align-items: center; gap: 0.35rem;">
+              <span id="motion-trend-${cam.camera_id}" class="trend-badge trend-stable" title="Activity Trend">→ STABLE</span>
+              <span style="color: var(--border-subtle);">|</span>
+              <span id="motion-duration-${cam.camera_id}" style="color: var(--text-secondary);" title="Continuous Movement Duration">0.0s</span>
+            </div>
+          </div>
         </div>
 
         <!-- Bottom Controls Strip -->
@@ -1121,6 +1344,10 @@ function attachStageHandlers(card, cam) {
   const previewBtn = card.querySelector(`.btn-analytics-preview[data-camera-id="${cid}"]`);
   if (previewBtn) {
     previewBtn.addEventListener('click', () => openAnalyticsPreviewModal(cid));
+  }
+  const analyticsBtn = card.querySelector(`.btn-camera-analytics[data-camera-id="${cid}"]`);
+  if (analyticsBtn) {
+    analyticsBtn.addEventListener('click', () => openCameraAnalyticsModal(cid));
   }
 
   // Snapshot loop for dense multi-camera grid (avoids HTTP/1.1 socket exhaustion)
@@ -1785,6 +2012,33 @@ async function loadAnalyticsData() {
       }
     }
 
+    // System-wide Analytics Summary (Stage 12.3.2)
+    try {
+      const sysRes = await fetch('/api/live/analytics/system-summary');
+      if (sysRes.ok) {
+        const sysData = await sysRes.json();
+        liveState.systemSummary = sysData;
+        const elSysAvg = document.getElementById('sys-kpi-avg-energy');
+        const elSysAct = document.getElementById('sys-kpi-active-cams');
+        const elSysTot = document.getElementById('sys-kpi-total-cams');
+        const elSysHigh = document.getElementById('sys-kpi-highest-cam');
+        const elSysInc = document.getElementById('sys-kpi-increasing-cams');
+
+        if (elSysAvg) elSysAvg.textContent = (sysData.average_system_motion_energy || 0).toFixed(1);
+        if (elSysAct) elSysAct.textContent = (sysData.active_motion_camera_count ?? sysData.active_motion_cameras_count ?? 0);
+        if (elSysTot) elSysTot.textContent = `/ ${sysData.total_analyzed_cameras ?? sysData.total_monitored_cameras ?? 0} active`;
+        const highCam = sysData.highest_motion_camera || sysData.highest_activity_camera;
+        if (elSysHigh) {
+          if (highCam && highCam.camera_id) {
+            elSysHigh.textContent = `${highCam.camera_id} (${(highCam.motion_energy || 0).toFixed(1)})`;
+          } else {
+            elSysHigh.textContent = 'None';
+          }
+        }
+        if (elSysInc) elSysInc.textContent = (sysData.increasing_trend_camera_count ?? sysData.increasing_activity_count ?? 0);
+      }
+    } catch (_) {}
+
     // Update per-camera cards
     if (status.is_running && liveState.cameras.length > 0) {
       for (const cam of liveState.cameras) {
@@ -1800,6 +2054,11 @@ async function loadAnalyticsData() {
       for (const cam of liveState.cameras) {
         resetCameraCardMotionUI(cam.camera_id);
       }
+    }
+
+    // Refresh temporal chart if running
+    if (status.is_running) {
+      await updateTemporalChart();
     }
 
     // Refresh preview modal if currently open
@@ -1819,6 +2078,11 @@ async function loadAnalyticsData() {
         }
       } catch (_) {}
     }
+
+    // Refresh detailed camera modal if currently open
+    if (liveState.detailedModalCameraId) {
+      await updateDetailedModalData(liveState.detailedModalCameraId);
+    }
   } catch (err) {
     console.debug('Analytics poll note:', err);
   }
@@ -1830,9 +2094,61 @@ function updateCameraCardMotionUI(cid, stats) {
   const cntEl = document.getElementById(`motion-cnt-${cid}`);
   const fpsEl = document.getElementById(`motion-fps-${cid}`);
 
+  const barEl = document.getElementById(`motion-energy-bar-${cid}`);
+  const energyValEl = document.getElementById(`motion-energy-val-${cid}`);
+  const intensityEl = document.getElementById(`motion-intensity-badge-${cid}`);
+  const trendEl = document.getElementById(`motion-trend-${cid}`);
+  const durationEl = document.getElementById(`motion-duration-${cid}`);
+
   if (pctEl) pctEl.textContent = `Motion: ${stats.motion_percentage}%`;
   if (cntEl) cntEl.textContent = `(${stats.motion_contour_count} reg)`;
   if (fpsEl) fpsEl.textContent = `@ ${stats.analysis_fps} fps`;
+
+  const energy = Number(stats.motion_energy || 0);
+  const intensity = stats.motion_intensity || 'Minimal';
+  const intensityClass = `intensity-${intensity.toLowerCase()}`;
+
+  const intensityColors = {
+    minimal: '#10b981',
+    low: '#06b6d4',
+    moderate: '#f59e0b',
+    high: '#f97316',
+  };
+
+  if (barEl) {
+    barEl.style.width = `${Math.max(0, Math.min(100, energy))}%`;
+    barEl.style.background = intensityColors[intensity.toLowerCase()] || '#10b981';
+  }
+
+  if (energyValEl) {
+    energyValEl.textContent = energy.toFixed(1);
+    energyValEl.style.color = intensityColors[intensity.toLowerCase()] || '#10b981';
+  }
+
+  if (intensityEl) {
+    intensityEl.textContent = intensity;
+    intensityEl.className = `intensity-pill ${intensityClass}`;
+  }
+
+  if (trendEl) {
+    const trend = stats.activity_trend || 'STABLE';
+    const trendMap = {
+      INCREASING: { text: '↑ INC', cls: 'trend-increasing' },
+      DECREASING: { text: '↓ DEC', cls: 'trend-decreasing' },
+      STABLE: { text: '→ STABLE', cls: 'trend-stable' },
+      INSUFFICIENT_DATA: { text: '— DATA', cls: 'trend-insufficient' },
+    };
+    const tInfo = trendMap[trend] || trendMap.STABLE;
+    trendEl.textContent = tInfo.text;
+    trendEl.className = `trend-badge ${tInfo.cls}`;
+    trendEl.title = `Activity Trend: ${trend}`;
+  }
+
+  if (durationEl) {
+    const dur = Number(stats.continuous_motion_duration || 0);
+    durationEl.textContent = `${dur.toFixed(1)}s`;
+    durationEl.title = `Continuous Movement: ${dur.toFixed(1)}s`;
+  }
 
   if (badge) {
     const textEl = badge.querySelector('.motion-text');
@@ -1861,9 +2177,36 @@ function resetCameraCardMotionUI(cid) {
   const cntEl = document.getElementById(`motion-cnt-${cid}`);
   const fpsEl = document.getElementById(`motion-fps-${cid}`);
 
+  const barEl = document.getElementById(`motion-energy-bar-${cid}`);
+  const energyValEl = document.getElementById(`motion-energy-val-${cid}`);
+  const intensityEl = document.getElementById(`motion-intensity-badge-${cid}`);
+  const trendEl = document.getElementById(`motion-trend-${cid}`);
+  const durationEl = document.getElementById(`motion-duration-${cid}`);
+
   if (pctEl) pctEl.textContent = 'Motion: 0.0%';
   if (cntEl) cntEl.textContent = '(0 reg)';
   if (fpsEl) fpsEl.textContent = '@ 0.0 fps';
+
+  if (barEl) {
+    barEl.style.width = '0%';
+    barEl.style.background = '#10b981';
+  }
+  if (energyValEl) {
+    energyValEl.textContent = '0.0';
+    energyValEl.style.color = '#10b981';
+  }
+  if (intensityEl) {
+    intensityEl.textContent = 'Minimal';
+    intensityEl.className = 'intensity-pill intensity-minimal';
+  }
+  if (trendEl) {
+    trendEl.textContent = '— DATA';
+    trendEl.className = 'trend-badge trend-insufficient';
+    trendEl.title = 'Activity Trend: INSUFFICIENT_DATA';
+  }
+  if (durationEl) {
+    durationEl.textContent = '0.0s';
+  }
 
   if (badge) {
     badge.style.background = 'rgba(100, 116, 139, 0.2)';
@@ -1896,4 +2239,298 @@ function closeAnalyticsPreviewModal() {
   liveState.analyticsPreviewCameraId = null;
   const modal = document.getElementById('analytics-preview-modal');
   if (modal) modal.style.display = 'none';
+}
+
+/* Temporal Activity Chart & History Controls (Stage 12.3.2) */
+
+function populateChartCameraDropdown() {
+  const select = document.getElementById('select-chart-camera');
+  if (!select) return;
+
+  const currentVal = liveState.selectedChartCameraId || 'all';
+  const onlineCameras = liveState.cameras.filter((c) => c.status === 'connected');
+
+  let html = `<option value="all">All Active Cameras (${onlineCameras.length})</option>`;
+  onlineCameras.forEach((cam) => {
+    html += `<option value="${cam.camera_id}">${escapeHtml(cam.camera_name)} (${cam.camera_id})</option>`;
+  });
+  select.innerHTML = html;
+
+  if (currentVal === 'all' || onlineCameras.some((c) => c.camera_id === currentVal)) {
+    select.value = currentVal;
+  } else {
+    select.value = 'all';
+    liveState.selectedChartCameraId = 'all';
+  }
+}
+
+async function updateTemporalChart() {
+  const chartEl = document.getElementById('temporal-plotly-chart');
+  if (!chartEl || !window.Plotly) return;
+
+  const win = liveState.chartWindowSeconds || 60;
+  const palette = [
+    '#06b6d4', '#a855f7', '#10b981', '#f59e0b',
+    '#3b82f6', '#ec4899', '#14b8a6', '#8b5cf6', '#f97316',
+  ];
+
+  const onlineCameras = liveState.cameras.filter((c) => c.status === 'connected');
+
+  let targetCameras = [];
+  if (liveState.selectedChartCameraId === 'all') {
+    targetCameras = onlineCameras;
+  } else {
+    const singleCam = onlineCameras.find((c) => c.camera_id === liveState.selectedChartCameraId);
+    if (singleCam) targetCameras = [singleCam];
+  }
+
+  const traces = [];
+  for (let i = 0; i < targetCameras.length; i++) {
+    const cam = targetCameras[i];
+    try {
+      const res = await fetch(`/api/live/cameras/${cam.camera_id}/activity-history?window=${win}`);
+      if (!res.ok) continue;
+      const data = await res.json();
+      const history = data.history || [];
+
+      traces.push({
+        x: history.map((s) => (s.timestamp ? s.timestamp.substring(11, 19) : '')),
+        y: history.map((s) => s.motion_energy),
+        type: 'scatter',
+        mode: 'lines',
+        name: cam.camera_name || cam.camera_id,
+        line: { color: palette[i % palette.length], width: 2 },
+        hoverinfo: 'name+y+x',
+      });
+    } catch (_) {}
+  }
+
+  const layout = {
+    margin: { t: 20, r: 24, b: 35, l: 45 },
+    paper_bgcolor: 'transparent',
+    plot_bgcolor: 'rgba(7, 9, 14, 0.6)',
+    font: {
+      family: 'system-ui, -apple-system, sans-serif',
+      size: 11,
+      color: '#94a3b8',
+    },
+    xaxis: {
+      title: { text: `Past ${win} Seconds (Time HH:MM:SS)`, font: { size: 10, color: '#64748b' } },
+      gridcolor: 'rgba(255, 255, 255, 0.06)',
+      zerolinecolor: 'rgba(255, 255, 255, 0.08)',
+      showline: true,
+      linecolor: 'rgba(255, 255, 255, 0.1)',
+    },
+    yaxis: {
+      range: [0, 100],
+      title: { text: 'Motion Energy (0–100)', font: { size: 10, color: '#64748b' } },
+      gridcolor: 'rgba(255, 255, 255, 0.06)',
+      zerolinecolor: 'rgba(255, 255, 255, 0.08)',
+      tickvals: [0, 20, 50, 100],
+      showline: true,
+      linecolor: 'rgba(255, 255, 255, 0.1)',
+    },
+    showlegend: liveState.selectedChartCameraId === 'all' && targetCameras.length > 1,
+    legend: {
+      orientation: 'h',
+      x: 0,
+      y: 1.15,
+      font: { size: 10, color: '#94a3b8' },
+    },
+    hovermode: 'x unified',
+  };
+
+  if (traces.length === 0 || traces.every((t) => t.y.length === 0)) {
+    layout.annotations = [
+      {
+        text: liveState.analyticsRunning
+          ? 'Collecting temporal activity samples...'
+          : 'Motion analytics inactive. Click "Start Analytics" to monitor energy.',
+        xref: 'paper',
+        yref: 'paper',
+        x: 0.5,
+        y: 0.5,
+        showarrow: false,
+        font: { color: '#64748b', size: 12 },
+      },
+    ];
+  }
+
+  window.Plotly.react('temporal-plotly-chart', traces, layout, {
+    responsive: true,
+    displayModeBar: false,
+  });
+}
+
+/* Detailed Camera Analytics Modal Handlers (Stage 12.3.2) */
+
+async function openCameraAnalyticsModal(cid) {
+  liveState.detailedModalCameraId = cid;
+  const modal = document.getElementById('camera-analytics-modal');
+  const cam = liveState.cameras.find((c) => c.camera_id === cid);
+  const title = document.getElementById('modal-analytics-title');
+  const cidTag = document.getElementById('modal-analytics-cid');
+
+  if (title && cam) title.textContent = `Camera Analytics: ${cam.camera_name}`;
+  if (cidTag) cidTag.textContent = cid;
+
+  await updateDetailedModalData(cid);
+
+  if (modal) modal.style.display = 'flex';
+}
+
+function closeCameraAnalyticsModal() {
+  liveState.detailedModalCameraId = null;
+  const modal = document.getElementById('camera-analytics-modal');
+  if (modal) modal.style.display = 'none';
+}
+
+async function updateDetailedModalData(cid) {
+  if (!cid) return;
+  try {
+    const res = await fetch(`/api/live/cameras/${cid}/activity-summary`);
+    if (!res.ok) return;
+    const summary = await res.json();
+
+    const energyEl = document.getElementById('modal-kpi-energy');
+    const intensityEl = document.getElementById('modal-kpi-intensity');
+    const trendEl = document.getElementById('modal-kpi-trend');
+    const durEl = document.getElementById('modal-kpi-duration');
+    const act60El = document.getElementById('modal-kpi-active60');
+
+    const ma5El = document.getElementById('modal-ma-5s');
+    const ma15El = document.getElementById('modal-ma-15s');
+    const ma30El = document.getElementById('modal-ma-30s');
+    const ma60El = document.getElementById('modal-ma-60s');
+
+    const varMean = document.getElementById('modal-var-mean');
+    const varStd = document.getElementById('modal-var-std');
+    const varMin = document.getElementById('modal-var-min');
+    const varMax = document.getElementById('modal-var-max');
+    const varRange = document.getElementById('modal-var-range');
+
+    const intensity = summary.current_intensity || 'Minimal';
+    const intensityColors = {
+      minimal: '#10b981',
+      low: '#06b6d4',
+      moderate: '#f59e0b',
+      high: '#f97316',
+    };
+
+    if (energyEl) {
+      energyEl.textContent = (summary.current_energy || 0).toFixed(1);
+      energyEl.style.color = intensityColors[intensity.toLowerCase()] || '#10b981';
+    }
+    if (intensityEl) {
+      intensityEl.textContent = intensity;
+      intensityEl.className = `intensity-pill intensity-${intensity.toLowerCase()}`;
+    }
+    if (trendEl) {
+      const trend = summary.activity_trend || 'STABLE';
+      const trendMap = {
+        INCREASING: { text: '↑ INCREASING', cls: 'trend-increasing' },
+        DECREASING: { text: '↓ DECREASING', cls: 'trend-decreasing' },
+        STABLE: { text: '→ STABLE', cls: 'trend-stable' },
+        INSUFFICIENT_DATA: { text: '— INSUFFICIENT DATA', cls: 'trend-insufficient' },
+      };
+      const tInfo = trendMap[trend] || trendMap.STABLE;
+      trendEl.textContent = tInfo.text;
+      trendEl.className = `trend-badge ${tInfo.cls}`;
+    }
+    if (durEl) durEl.textContent = `${(summary.continuous_motion_duration ?? summary.duration?.continuous_motion_duration ?? 0).toFixed(1)}s`;
+    if (act60El) act60El.textContent = `${(summary.active_time_60s ?? summary.duration?.active_time_60s ?? 0).toFixed(1)}s`;
+
+    if (ma5El) ma5El.textContent = (summary.moving_averages?.ma_5s || 0).toFixed(1);
+    if (ma15El) ma15El.textContent = (summary.moving_averages?.ma_15s || 0).toFixed(1);
+    if (ma30El) ma30El.textContent = (summary.moving_averages?.ma_30s || 0).toFixed(1);
+    if (ma60El) ma60El.textContent = (summary.moving_averages?.ma_60s || 0).toFixed(1);
+
+    if (varMean) varMean.textContent = (summary.variability?.mean_energy || 0).toFixed(1);
+    if (varStd) varStd.textContent = (summary.variability?.std_energy || 0).toFixed(1);
+    if (varMin) varMin.textContent = (summary.variability?.min_energy || 0).toFixed(1);
+    if (varMax) varMax.textContent = (summary.variability?.max_energy || 0).toFixed(1);
+    if (varRange) varRange.textContent = (summary.variability?.energy_range || 0).toFixed(1);
+
+    // Render mini Plotly history chart
+    if (window.Plotly) {
+      const hRes = await fetch(`/api/live/cameras/${cid}/activity-history?window=60`);
+      if (hRes.ok) {
+        const hData = await hRes.json();
+        const history = hData.history || [];
+        const xVals = history.map((s) => (s.timestamp ? s.timestamp.substring(11, 19) : ''));
+        const yVals = history.map((s) => s.motion_energy);
+
+        const miniTrace = {
+          x: xVals,
+          y: yVals,
+          type: 'scatter',
+          mode: 'lines',
+          line: { color: '#a855f7', width: 2 },
+          fill: 'tozeroy',
+          fillcolor: 'rgba(168, 85, 247, 0.15)',
+          hoverinfo: 'y+x',
+        };
+
+        const miniLayout = {
+          margin: { t: 15, r: 15, b: 30, l: 35 },
+          paper_bgcolor: 'transparent',
+          plot_bgcolor: 'rgba(7, 9, 14, 0.8)',
+          font: { family: 'system-ui, -apple-system, sans-serif', size: 10, color: '#94a3b8' },
+          xaxis: {
+            title: { text: 'Time (HH:MM:SS)', font: { size: 9, color: '#64748b' } },
+            gridcolor: 'rgba(255, 255, 255, 0.06)',
+            zerolinecolor: 'rgba(255, 255, 255, 0.08)',
+          },
+          yaxis: {
+            range: [0, 100],
+            title: { text: 'Energy', font: { size: 9, color: '#64748b' } },
+            gridcolor: 'rgba(255, 255, 255, 0.06)',
+            zerolinecolor: 'rgba(255, 255, 255, 0.08)',
+            tickvals: [0, 25, 50, 75, 100],
+          },
+        };
+
+        window.Plotly.react('modal-camera-chart', [miniTrace], miniLayout, {
+          responsive: true,
+          displayModeBar: false,
+        });
+      }
+    }
+  } catch (err) {
+    console.debug('Failed to update modal data:', err);
+  }
+}
+
+async function handleResetAllHistory() {
+  try {
+    const res = await fetch('/api/live/analytics/history/reset', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({}),
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    showToast('Temporal activity history reset across all cameras', 'info');
+    await updateTemporalChart();
+    await loadAnalyticsData();
+  } catch (err) {
+    showToast(`Failed to reset history: ${err.message}`, 'error');
+  }
+}
+
+async function handleResetCameraHistory(cid) {
+  if (!cid) return;
+  try {
+    const res = await fetch('/api/live/analytics/history/reset', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ camera_id: cid }),
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    showToast(`Activity history reset for ${cid}`, 'info');
+    await updateDetailedModalData(cid);
+    await updateTemporalChart();
+    await loadAnalyticsData();
+  } catch (err) {
+    showToast(`Failed to reset history: ${err.message}`, 'error');
+  }
 }

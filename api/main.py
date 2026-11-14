@@ -1698,6 +1698,98 @@ def get_camera_analytics_preview(camera_id: str, type: str = Query("annotated", 
         raise HTTPException(status_code=404, detail=f"Camera '{valid_cid}' not found in registry.")
 
 
+# ─────────────────────────────────────────────────────────────────────────────
+# Stage 12.3.2 – Motion Energy & Temporal Activity Analytics Endpoints
+# ─────────────────────────────────────────────────────────────────────────────
+
+class HistoryResetRequest(BaseModel):
+    camera_id: Optional[str] = None
+
+
+@api_router.get("/live/cameras/{camera_id}/motion-energy")
+def get_camera_motion_energy_endpoint(camera_id: str):
+    """
+    Retrieve current quantitative motion energy (0-100), intensity classification,
+    and spatial region metrics for a single camera.
+    """
+    try:
+        valid_cid = validate_camera_id(camera_id)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    try:
+        return motion_analytics_manager.get_camera_motion_energy(valid_cid)
+    except KeyError:
+        raise HTTPException(status_code=404, detail=f"Camera '{valid_cid}' not found in registry.")
+
+
+@api_router.get("/live/cameras/{camera_id}/activity-history")
+def get_camera_activity_history_endpoint(
+    camera_id: str,
+    window: int = Query(60, ge=1, le=300, description="History window in seconds (e.g. 5, 15, 30, 60)"),
+):
+    """
+    Retrieve chronological historical activity samples (up to 300 samples / 60 seconds)
+    for an individual camera.
+    """
+    try:
+        valid_cid = validate_camera_id(camera_id)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    try:
+        return motion_analytics_manager.get_camera_activity_history(valid_cid, window_seconds=window)
+    except KeyError:
+        raise HTTPException(status_code=404, detail=f"Camera '{valid_cid}' not found in registry.")
+
+
+@api_router.get("/live/cameras/{camera_id}/activity-summary")
+def get_camera_activity_summary_endpoint(camera_id: str):
+    """
+    Retrieve comprehensive temporal activity statistics for a camera:
+    moving averages (5s, 15s, 30s, 60s), activity trend, continuous movement duration,
+    and variability statistics (mean, std, min, max, range).
+    """
+    try:
+        valid_cid = validate_camera_id(camera_id)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    try:
+        return motion_analytics_manager.get_camera_activity_summary(valid_cid)
+    except KeyError:
+        raise HTTPException(status_code=404, detail=f"Camera '{valid_cid}' not found in registry.")
+
+
+@api_router.get("/live/analytics/system-summary")
+def get_analytics_system_summary():
+    """
+    Retrieve multi-camera aggregate activity summary across all active surveillance feeds:
+    average system energy, active movement count, increasing activity trends, and region totals.
+    """
+    return motion_analytics_manager.get_system_summary()
+
+
+@api_router.post("/live/analytics/history/reset")
+def reset_activity_history(req: Optional[HistoryResetRequest] = None):
+    """
+    Reset historical activity metrics for a specific camera or all cameras.
+    Does NOT alter or disconnect physical RTSP streams or workers.
+    """
+    cid = req.camera_id if req else None
+    if cid:
+        try:
+            valid_cid = validate_camera_id(cid)
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        try:
+            return motion_analytics_manager.reset_history(camera_id=valid_cid)
+        except KeyError:
+            raise HTTPException(status_code=404, detail=f"Camera '{valid_cid}' not found in registry.")
+    else:
+        return motion_analytics_manager.reset_history(camera_id=None)
+
+
 
 
 # ─────────────────────────────────────────────────────────────────────────────

@@ -280,3 +280,71 @@ def test_api_analytics_endpoints(client):
     assert res_stop.status_code == 200
     assert res_stop.json()["status"] == "stopped"
 
+
+def test_api_temporal_analytics_endpoints(client):
+    """Verify Stage 12.3.2 REST API endpoints: motion-energy, history, summary, system-summary, reset."""
+    # Ensure at least 1 camera exists for testing
+    cams_res = client.get("/api/live/cameras")
+    assert cams_res.status_code == 200
+    cams = cams_res.json().get("cameras", [])
+
+    if not cams:
+        # Register a demo camera for testing
+        client.post("/api/live/cameras/demo", json={
+            "camera_id": "CAM_ENERGY_TEST",
+            "camera_name": "Energy Test Cam",
+            "location_description": "Test Sector",
+            "auto_connect": False,
+        })
+        cid = "CAM_ENERGY_TEST"
+    else:
+        cid = cams[0]["camera_id"]
+
+    # 1. GET motion-energy
+    res_energy = client.get(f"/api/live/cameras/{cid}/motion-energy")
+    assert res_energy.status_code == 200
+    data_e = res_energy.json()
+    assert data_e["camera_id"] == cid
+    assert "motion_percentage" in data_e
+    assert "motion_energy" in data_e
+    assert "motion_intensity" in data_e
+    assert "motion_contour_count" in data_e
+    assert "region_density" in data_e
+
+    # 2. GET activity-history
+    res_hist = client.get(f"/api/live/cameras/{cid}/activity-history?window=30")
+    assert res_hist.status_code == 200
+    data_h = res_hist.json()
+    assert data_h["camera_id"] == cid
+    assert data_h["window_seconds"] == 30
+    assert isinstance(data_h["samples"], list)
+
+    # 3. GET activity-summary
+    res_sum = client.get(f"/api/live/cameras/{cid}/activity-summary")
+    assert res_sum.status_code == 200
+    data_s = res_sum.json()
+    assert data_s["camera_id"] == cid
+    assert "moving_averages" in data_s
+    assert "activity_trend" in data_s
+    assert "continuous_motion_duration" in data_s
+    assert "variability" in data_s
+
+    # 4. GET system-summary
+    res_sys = client.get("/api/live/analytics/system-summary")
+    assert res_sys.status_code == 200
+    data_sys = res_sys.json()
+    assert "total_analyzed_cameras" in data_sys
+    assert "average_system_motion_energy" in data_sys
+    assert "active_motion_camera_count" in data_sys
+    assert "total_motion_regions" in data_sys
+
+    # 5. POST history/reset for specific camera
+    res_reset_cam = client.post("/api/live/analytics/history/reset", json={"camera_id": cid})
+    assert res_reset_cam.status_code == 200
+    assert cid in res_reset_cam.json()["reset_cameras"]
+
+    # 6. POST history/reset for all cameras
+    res_reset_all = client.post("/api/live/analytics/history/reset", json={})
+    assert res_reset_all.status_code == 200
+    assert res_reset_all.json()["status"] == "reset"
+

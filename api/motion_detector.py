@@ -3,27 +3,38 @@ api/motion_detector.py
 ======================
 Real-time per-camera motion detection engine for CCTV surveillance streams.
 
-Architecture:
+Stage 12.3.1 Foundation & Stage 12.3.2 Quantitative Energy & Temporal Activity:
   - Reuses CameraStreamWorker thread-safe latest-frame cache (NO duplicate VideoCapture or decodes).
-  - OpenCV-based frame differencing with configurable parameters.
+  - OpenCV-based frame differencing with configurable spatial parameters.
   - Independent per-camera analytics workers operating at target ~5 FPS.
   - Bounded non-blocking processing (skips intermediate frames automatically when behind).
   - Calculates motion presence, percentage, contour count, bounding boxes, and actual analysis FPS.
+  - Computes normalized motion energy (0-100), intensity classification, and contour density.
+  - Feeds rolling historical activity tracker (~5 FPS, 60s window, max 300 samples).
+  - Maintains moving averages (5s, 15s, 30s, 60s), activity trends, duration, and variability.
   - Provides annotated preview and thresholded motion mask generation.
 
 Scientific note:
-  This is an unsupervised motion-activity engine. Motion can arise from people,
-  vehicles, camera vibration, lighting shifts, or environmental factors. It is NOT
-  an incident or intrusion detector.
+  This is an unsupervised motion-activity engine. Motion energy reflects pixel-level spatial
+  and temporal changes; it does NOT imply an incident, violence, intrusion, or suspicious activity.
 """
 
-import cv2
+from __future__ import annotations
+
 import datetime
 import logging
-import numpy as np
 import threading
 import time
 from typing import Any, Dict, List, Optional, Tuple
+
+import cv2
+import numpy as np
+
+from api.motion_energy import (
+    MotionEnergyCalculator,
+    MotionSample,
+    TemporalActivityAnalyzer,
+)
 
 log = logging.getLogger("sih26187.motion")
 
@@ -31,7 +42,8 @@ log = logging.getLogger("sih26187.motion")
 class MotionDetector:
     """
     OpenCV frame-differencing motion detector for an individual camera stream.
-    Maintains independent previous-frame state and computes spatial motion metrics.
+    Maintains independent previous-frame state and computes spatial motion metrics
+    and quantitative motion energy.
     """
 
     def __init__(
@@ -43,6 +55,7 @@ class MotionDetector:
         min_contour_area: float = 150.0,
         morph_kernel_size: Tuple[int, int] = (3, 3),
         motion_percentage_threshold: float = 0.4,
+        energy_thresholds: Optional[Dict[str, float]] = None,
     ):
         self.analysis_width = analysis_width
         self.analysis_height = analysis_height
@@ -51,6 +64,8 @@ class MotionDetector:
         self.min_contour_area = min_contour_area
         self.morph_kernel_size = morph_kernel_size
         self.motion_percentage_threshold = motion_percentage_threshold
+
+        self.energy_calculator = MotionEnergyCalculator(thresholds=energy_thresholds)
 
         self.prev_gray: Optional[np.ndarray] = None
         self._lock = threading.Lock()
@@ -76,7 +91,7 @@ class MotionDetector:
         analysis_fps: float = 0.0,
     ) -> Dict[str, Any]:
         """
-        Process a single video frame and compute motion statistics.
+        Process a single video frame and compute motion and quantitative energy statistics.
 
         Pipeline:
           1. Validation & resize to analysis resolution (320x240 default).
@@ -85,7 +100,8 @@ class MotionDetector:
           4. Binary thresholding (threshold 25 default).
           5. Morphological opening to filter sensor and compression noise.
           6. External contour detection and area filtering (min area 150 px).
-          7. Motion percentage & bounding region computation.
+          7. Quantitative motion energy calculation & intensity classification.
+          8. Region density & geometric summary.
         """
         now_iso = datetime.datetime.now().isoformat()
 
@@ -96,8 +112,14 @@ class MotionDetector:
                 "motion_detected": False,
                 "motion_state": "NO_MOTION",
                 "motion_percentage": 0.0,
+                "motion_energy": 0.0,
+                "motion_intensity": "Minimal",
                 "motion_pixel_count": 0,
                 "motion_contour_count": 0,
+                "total_contour_area": 0.0,
+                "largest_region_area": 0.0,
+                "average_region_area": 0.0,
+                "region_density": 0.0,
                 "largest_motion_region": None,
                 "analysis_fps": round(analysis_fps, 1),
                 "frame_sequence_number": frame_seq,
@@ -116,8 +138,14 @@ class MotionDetector:
                     "motion_detected": False,
                     "motion_state": "NO_MOTION",
                     "motion_percentage": 0.0,
+                    "motion_energy": 0.0,
+                    "motion_intensity": "Minimal",
                     "motion_pixel_count": 0,
                     "motion_contour_count": 0,
+                    "total_contour_area": 0.0,
+                    "largest_region_area": 0.0,
+                    "average_region_area": 0.0,
+                    "region_density": 0.0,
                     "largest_motion_region": None,
                     "analysis_fps": round(analysis_fps, 1),
                     "frame_sequence_number": frame_seq,
@@ -143,8 +171,14 @@ class MotionDetector:
                     "motion_detected": False,
                     "motion_state": "NO_MOTION",
                     "motion_percentage": 0.0,
+                    "motion_energy": 0.0,
+                    "motion_intensity": "Minimal",
                     "motion_pixel_count": 0,
                     "motion_contour_count": 0,
+                    "total_contour_area": 0.0,
+                    "largest_region_area": 0.0,
+                    "average_region_area": 0.0,
+                    "region_density": 0.0,
                     "largest_motion_region": None,
                     "analysis_fps": round(analysis_fps, 1),
                     "frame_sequence_number": frame_seq,
@@ -186,11 +220,20 @@ class MotionDetector:
                     # Draw amber bounding rectangle on annotated frame
                     cv2.rectangle(annotated, (x, y), (x + w, y + h), (0, 165, 255), 2)
 
-            # 8. Compute metrics
+            # 8. Compute metrics via MotionEnergyCalculator
             total_pixels = self.analysis_width * self.analysis_height
-            motion_pixel_count = int(cv2.countNonZero(thresh_clean))
-            motion_percentage = round((motion_pixel_count / total_pixels) * 100.0, 2)
-            contour_count = len(valid_contours)
+            energy_metrics = self.energy_calculator.compute_all(
+                diff=diff,
+                mask=thresh_clean,
+                contours=valid_contours,
+                total_pixels=total_pixels,
+            )
+
+            motion_percentage = energy_metrics["motion_percentage"]
+            motion_pixel_count = energy_metrics["motion_pixel_count"]
+            contour_count = energy_metrics["contour_count"]
+            motion_energy = energy_metrics["motion_energy"]
+            motion_intensity = energy_metrics["motion_intensity"]
 
             motion_detected = (motion_percentage >= self.motion_percentage_threshold) and (contour_count > 0)
             motion_state = "MOTION_DETECTED" if motion_detected else "NO_MOTION"
@@ -199,20 +242,20 @@ class MotionDetector:
             color = (0, 165, 255) if motion_detected else (0, 255, 0)
             cv2.putText(
                 annotated,
-                f"Motion: {motion_percentage:.2f}% | Regions: {contour_count}",
+                f"Energy: {motion_energy:.1f} [{motion_intensity}] | Motion: {motion_percentage:.2f}%",
                 (10, 20),
                 cv2.FONT_HERSHEY_SIMPLEX,
-                0.5,
+                0.45,
                 color,
                 1,
                 cv2.LINE_AA,
             )
             cv2.putText(
                 annotated,
-                f"State: {motion_state} ({analysis_fps:.1f} fps)",
+                f"Regions: {contour_count} ({energy_metrics['region_density']:.1f}%) | {motion_state} ({analysis_fps:.1f} fps)",
                 (10, 40),
                 cv2.FONT_HERSHEY_SIMPLEX,
-                0.45,
+                0.40,
                 (200, 200, 200),
                 1,
                 cv2.LINE_AA,
@@ -229,8 +272,14 @@ class MotionDetector:
                 "motion_detected": motion_detected,
                 "motion_state": motion_state,
                 "motion_percentage": motion_percentage,
+                "motion_energy": motion_energy,
+                "motion_intensity": motion_intensity,
                 "motion_pixel_count": motion_pixel_count,
                 "motion_contour_count": contour_count,
+                "total_contour_area": energy_metrics["total_contour_area"],
+                "largest_region_area": energy_metrics["largest_region_area"],
+                "average_region_area": energy_metrics["average_region_area"],
+                "region_density": energy_metrics["region_density"],
                 "largest_motion_region": largest_region,
                 "analysis_fps": round(analysis_fps, 1),
                 "frame_sequence_number": frame_seq,
@@ -249,7 +298,6 @@ class MotionDetector:
                 img = self.latest_annotated
 
             if img is None:
-                # Return placeholder empty 320x240 image
                 img = np.zeros((self.analysis_height, self.analysis_width, 3), dtype=np.uint8)
                 cv2.putText(
                     img,
@@ -273,6 +321,7 @@ class CameraAnalyticsWorker:
     Independent per-camera background worker thread that extracts frames from the
     camera's latest-frame cache at a controlled rate (default 5.0 FPS) without
     interfering with MJPEG streaming or video capture.
+    Maintains independent temporal activity history.
     """
 
     def __init__(
@@ -281,11 +330,13 @@ class CameraAnalyticsWorker:
         camera_manager: Any,
         target_fps: float = 5.0,
         detector_kwargs: Optional[Dict[str, Any]] = None,
+        temporal_analyzer: Optional[TemporalActivityAnalyzer] = None,
     ):
         self.camera_id = camera_id
         self.camera_manager = camera_manager
         self.target_fps = max(1.0, min(float(target_fps), 30.0))
         self.detector = MotionDetector(**(detector_kwargs or {}))
+        self.temporal_analyzer = temporal_analyzer or TemporalActivityAnalyzer(camera_id=camera_id)
 
         self._thread: Optional[threading.Thread] = None
         self._stop_event = threading.Event()
@@ -331,17 +382,25 @@ class CameraAnalyticsWorker:
         return bool(self._thread and self._thread.is_alive())
 
     def get_latest_stats(self) -> Dict[str, Any]:
-        """Return thread-safe latest statistics for this camera."""
+        """Return thread-safe latest statistics including temporal activity metrics."""
         stats = self.detector.latest_stats.copy() if self.detector.latest_stats else {}
+        summary = self.temporal_analyzer.get_activity_summary()
+
         if not stats:
             stats = {
                 "camera_id": self.camera_id,
-                "timestamp": datetime.datetime.now().isoformat(),
+                "timestamp": summary.get("timestamp", datetime.datetime.now().isoformat()),
                 "motion_detected": False,
                 "motion_state": "NO_MOTION",
                 "motion_percentage": 0.0,
+                "motion_energy": summary.get("current_energy", 0.0),
+                "motion_intensity": summary.get("current_intensity", "Minimal"),
                 "motion_pixel_count": 0,
                 "motion_contour_count": 0,
+                "total_contour_area": 0.0,
+                "largest_region_area": 0.0,
+                "average_region_area": 0.0,
+                "region_density": 0.0,
                 "largest_motion_region": None,
                 "analysis_fps": round(self.actual_analysis_fps, 1),
                 "frame_sequence_number": self.last_frame_seq_processed,
@@ -353,6 +412,17 @@ class CameraAnalyticsWorker:
             stats["status"] = "ACTIVE" if self.is_alive() else "INACTIVE"
             stats["latency_ms"] = round(self.avg_latency_ms, 2)
             stats["skipped_frames"] = self.skipped_frames
+
+        # Merge Stage 12.3.2 temporal metrics
+        stats["motion_energy"] = summary["current_energy"]
+        stats["motion_intensity"] = summary["current_intensity"]
+        stats["moving_averages"] = summary["moving_averages"]
+        stats["activity_trend"] = summary["activity_trend"]
+        stats["continuous_motion_duration"] = summary["continuous_motion_duration"]
+        stats["active_time_60s"] = summary["active_time_60s"]
+        stats["state_transitions"] = summary["state_transitions"]
+        stats["variability"] = summary["variability"]
+
         return stats
 
     def _run_loop(self) -> None:
@@ -370,7 +440,6 @@ class CameraAnalyticsWorker:
 
             # Check if camera is connected
             if worker.status != "connected":
-                # Camera disconnected / connecting / error; sleep briefly and retry
                 time.sleep(0.1)
                 continue
 
@@ -378,11 +447,10 @@ class CameraAnalyticsWorker:
             frame_seq, frame, frame_epoch = worker.get_latest_frame(copy=True)
 
             if frame is None or frame_seq == self.last_frame_seq_processed:
-                # No new frame arrived yet, or video is paused
                 time.sleep(0.04)
                 continue
 
-            # Check for skipped frames (if frame_seq advanced more than 1)
+            # Check for skipped frames
             if self.last_frame_seq_processed > 0 and frame_seq > self.last_frame_seq_processed + 1:
                 self.skipped_frames += (frame_seq - self.last_frame_seq_processed - 1)
 
@@ -390,7 +458,7 @@ class CameraAnalyticsWorker:
 
             # Process frame through MotionDetector
             t_proc_start = time.time()
-            self.detector.process_frame(
+            stats = self.detector.process_frame(
                 frame=frame,
                 frame_seq=frame_seq,
                 camera_id=self.camera_id,
@@ -398,6 +466,17 @@ class CameraAnalyticsWorker:
             )
             proc_duration = time.time() - t_proc_start
             self.avg_latency_ms = (self.avg_latency_ms * 0.9) + (proc_duration * 1000.0 * 0.1)
+
+            # Record sample in temporal activity analyzer
+            self.temporal_analyzer.add_sample(
+                motion_percentage=stats.get("motion_percentage", 0.0),
+                motion_energy=stats.get("motion_energy", 0.0),
+                motion_intensity=stats.get("motion_intensity", "Minimal"),
+                contour_count=stats.get("motion_contour_count", 0),
+                motion_detected=stats.get("motion_detected", False),
+                timestamp=stats.get("timestamp"),
+                epoch=time.time(),
+            )
 
             self.total_frames_analyzed += 1
             self._frames_since_meas += 1
@@ -420,7 +499,7 @@ class CameraAnalyticsWorker:
 
 class MotionAnalyticsManager:
     """
-    Global manager for multi-camera real-time motion analytics.
+    Global manager for multi-camera real-time motion analytics and temporal activity tracking.
     Maintains per-camera analytics workers, coordinates start/stop lifecycle,
     and aggregates status across all cameras.
     """
@@ -429,6 +508,8 @@ class MotionAnalyticsManager:
         self.camera_manager = camera_manager
         self.default_analysis_fps = default_analysis_fps
         self.workers: Dict[str, CameraAnalyticsWorker] = {}
+        # Historical analyzers are retained across disconnects/stops
+        self.temporal_analyzers: Dict[str, TemporalActivityAnalyzer] = {}
         self.is_running: bool = False
         self._lock = threading.Lock()
 
@@ -456,11 +537,14 @@ class MotionAnalyticsManager:
                 if not worker:
                     continue
 
+                analyzer = self.temporal_analyzers.setdefault(cid, TemporalActivityAnalyzer(cid))
+
                 if cid not in self.workers:
                     self.workers[cid] = CameraAnalyticsWorker(
                         camera_id=cid,
                         camera_manager=self.camera_manager,
                         target_fps=self.default_analysis_fps,
+                        temporal_analyzer=analyzer,
                     )
                 self.workers[cid].start()
                 started_count += 1
@@ -474,7 +558,7 @@ class MotionAnalyticsManager:
             }
 
     def stop_analytics(self) -> Dict[str, Any]:
-        """Stop all running analytics workers cleanly."""
+        """Stop all running analytics workers cleanly without deleting history."""
         with self._lock:
             stopped_count = 0
             for cid, w in list(self.workers.items()):
@@ -516,7 +600,6 @@ class MotionAnalyticsManager:
 
     def get_camera_analytics(self, camera_id: str) -> Dict[str, Any]:
         """Fetch motion statistics for a single camera."""
-        # Validate camera existence
         cam_info = self.camera_manager.get_camera(camera_id)
         if not cam_info:
             raise KeyError(f"Camera '{camera_id}' not found.")
@@ -526,21 +609,200 @@ class MotionAnalyticsManager:
             if worker and worker.is_alive():
                 return worker.get_latest_stats()
 
-            # Return inactive default stats
+            # If worker is not alive, retrieve historical stats from analyzer if present
+            analyzer = self.temporal_analyzers.get(camera_id)
+            if analyzer:
+                sum_data = analyzer.get_activity_summary()
+                return {
+                    "camera_id": camera_id,
+                    "timestamp": sum_data.get("timestamp", datetime.datetime.now().isoformat()),
+                    "motion_detected": False,
+                    "motion_state": "NO_MOTION",
+                    "motion_percentage": 0.0,
+                    "motion_energy": sum_data["current_energy"],
+                    "motion_intensity": sum_data["current_intensity"],
+                    "motion_pixel_count": 0,
+                    "motion_contour_count": 0,
+                    "total_contour_area": 0.0,
+                    "largest_region_area": 0.0,
+                    "average_region_area": 0.0,
+                    "region_density": 0.0,
+                    "largest_motion_region": None,
+                    "analysis_fps": 0.0,
+                    "frame_sequence_number": 0,
+                    "status": "INACTIVE",
+                    "error_message": None,
+                    "moving_averages": sum_data["moving_averages"],
+                    "activity_trend": sum_data["activity_trend"],
+                    "continuous_motion_duration": sum_data["continuous_motion_duration"],
+                    "active_time_60s": sum_data["active_time_60s"],
+                    "state_transitions": sum_data["state_transitions"],
+                    "variability": sum_data["variability"],
+                }
+
             return {
                 "camera_id": camera_id,
                 "timestamp": datetime.datetime.now().isoformat(),
                 "motion_detected": False,
                 "motion_state": "NO_MOTION",
                 "motion_percentage": 0.0,
+                "motion_energy": 0.0,
+                "motion_intensity": "Minimal",
                 "motion_pixel_count": 0,
                 "motion_contour_count": 0,
+                "total_contour_area": 0.0,
+                "largest_region_area": 0.0,
+                "average_region_area": 0.0,
+                "region_density": 0.0,
                 "largest_motion_region": None,
                 "analysis_fps": 0.0,
                 "frame_sequence_number": 0,
                 "status": "INACTIVE",
                 "error_message": None,
+                "moving_averages": {"ma_5s": 0.0, "ma_15s": 0.0, "ma_30s": 0.0, "ma_60s": 0.0},
+                "activity_trend": "INSUFFICIENT_DATA",
+                "continuous_motion_duration": 0.0,
+                "active_time_60s": 0.0,
+                "state_transitions": 0,
+                "variability": {"mean_energy": 0.0, "std_energy": 0.0, "min_energy": 0.0, "max_energy": 0.0, "energy_range": 0.0},
             }
+
+    def get_camera_motion_energy(self, camera_id: str) -> Dict[str, Any]:
+        """Fetch current motion energy and region metrics for a camera."""
+        stats = self.get_camera_analytics(camera_id)
+        return {
+            "camera_id": camera_id,
+            "timestamp": stats.get("timestamp"),
+            "motion_percentage": stats.get("motion_percentage", 0.0),
+            "motion_energy": stats.get("motion_energy", 0.0),
+            "motion_intensity": stats.get("motion_intensity", "Minimal"),
+            "motion_contour_count": stats.get("motion_contour_count", 0),
+            "total_contour_area": stats.get("total_contour_area", 0.0),
+            "largest_region_area": stats.get("largest_region_area", 0.0),
+            "average_region_area": stats.get("average_region_area", 0.0),
+            "region_density": stats.get("region_density", 0.0),
+            "analysis_fps": stats.get("analysis_fps", 0.0),
+        }
+
+    def get_camera_activity_history(self, camera_id: str, window_seconds: int = 60) -> Dict[str, Any]:
+        """Retrieve chronological historical samples for a specified camera and window."""
+        cam_info = self.camera_manager.get_camera(camera_id)
+        if not cam_info:
+            raise KeyError(f"Camera '{camera_id}' not found.")
+
+        with self._lock:
+            analyzer = self.temporal_analyzers.get(camera_id)
+
+        samples = analyzer.get_history(window_seconds) if analyzer else []
+        return {
+            "camera_id": camera_id,
+            "window_seconds": int(window_seconds),
+            "sample_count": len(samples),
+            "samples": samples,
+        }
+
+    def get_camera_activity_summary(self, camera_id: str) -> Dict[str, Any]:
+        """Retrieve moving averages, trend, duration, and variability summary for a camera."""
+        cam_info = self.camera_manager.get_camera(camera_id)
+        if not cam_info:
+            raise KeyError(f"Camera '{camera_id}' not found.")
+
+        with self._lock:
+            analyzer = self.temporal_analyzers.get(camera_id)
+
+        if not analyzer:
+            analyzer = self.temporal_analyzers.setdefault(camera_id, TemporalActivityAnalyzer(camera_id))
+
+        return analyzer.get_activity_summary()
+
+    def get_system_summary(self) -> Dict[str, Any]:
+        """
+        Aggregate multi-camera analytics summary across all active/registered cameras:
+          - Total analyzed cameras
+          - Average system motion energy
+          - Highest / lowest activity cameras
+          - Active motion camera counts
+          - Cameras with increasing activity
+          - Total active motion regions
+        """
+        all_cams = self.camera_manager.list_cameras()
+        cam_name_map = {c["camera_id"]: c.get("camera_name", c["camera_id"]) for c in all_cams}
+
+        with self._lock:
+            active_cids = [cid for cid, w in self.workers.items() if w.is_alive()]
+
+        # Gather current metrics for active feeds
+        active_summaries = []
+        for cid in active_cids:
+            try:
+                stats = self.get_camera_analytics(cid)
+                active_summaries.append({
+                    "camera_id": cid,
+                    "camera_name": cam_name_map.get(cid, cid),
+                    "motion_energy": stats.get("motion_energy", 0.0),
+                    "motion_intensity": stats.get("motion_intensity", "Minimal"),
+                    "motion_detected": stats.get("motion_detected", False),
+                    "motion_contour_count": stats.get("motion_contour_count", 0),
+                    "activity_trend": stats.get("activity_trend", "INSUFFICIENT_DATA"),
+                })
+            except Exception:
+                continue
+
+        total_analyzed = len(active_summaries)
+        if total_analyzed > 0:
+            energies = [s["motion_energy"] for s in active_summaries]
+            avg_energy = round(float(sum(energies) / len(energies)), 1)
+            highest_cam = max(active_summaries, key=lambda s: s["motion_energy"])
+            lowest_cam = min(active_summaries, key=lambda s: s["motion_energy"])
+            active_motion = [s["camera_id"] for s in active_summaries if s["motion_detected"] or s["motion_energy"] > 5.0]
+            increasing_cams = [s["camera_id"] for s in active_summaries if s["activity_trend"] == "INCREASING"]
+            total_regions = sum(s["motion_contour_count"] for s in active_summaries)
+        else:
+            avg_energy = 0.0
+            highest_cam = None
+            lowest_cam = None
+            active_motion = []
+            increasing_cams = []
+            total_regions = 0
+
+        return {
+            "timestamp": datetime.datetime.now().isoformat(),
+            "total_analyzed_cameras": total_analyzed,
+            "average_system_motion_energy": avg_energy,
+            "active_motion_camera_count": len(active_motion),
+            "active_motion_cameras": active_motion,
+            "increasing_trend_camera_count": len(increasing_cams),
+            "increasing_trend_cameras": increasing_cams,
+            "total_motion_regions": total_regions,
+            "highest_motion_camera": highest_cam,
+            "lowest_motion_camera": lowest_cam,
+        }
+
+    def reset_history(self, camera_id: Optional[str] = None) -> Dict[str, Any]:
+        """
+        Reset temporal history for a specific camera or all cameras.
+        Does NOT alter or disconnect physical RTSP streams or workers.
+        """
+        with self._lock:
+            if camera_id:
+                cam_info = self.camera_manager.get_camera(camera_id)
+                if not cam_info:
+                    raise KeyError(f"Camera '{camera_id}' not found.")
+                analyzer = self.temporal_analyzers.get(camera_id)
+                if analyzer:
+                    analyzer.reset()
+                return {
+                    "status": "reset",
+                    "reset_cameras": [camera_id],
+                }
+            else:
+                reset_cids = list(self.temporal_analyzers.keys())
+                for analyzer in self.temporal_analyzers.values():
+                    analyzer.reset()
+                return {
+                    "status": "reset",
+                    "reset_cameras": reset_cids,
+                }
 
     def get_preview_jpeg(self, camera_id: str, preview_type: str = "annotated") -> bytes:
         """Fetch motion preview JPEG bytes for visualization."""
@@ -555,7 +817,6 @@ class MotionAnalyticsManager:
                 if buf:
                     return buf
 
-            # Fallback placeholder JPEG
             placeholder = np.zeros((240, 320, 3), dtype=np.uint8)
             cv2.putText(
                 placeholder,
