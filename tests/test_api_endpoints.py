@@ -202,3 +202,46 @@ def test_video_stream_range(client):
     assert "bytes 0-1023/" in r.headers.get("Content-Range", "")
     assert r.headers.get("Accept-Ranges") == "bytes"
 
+
+def test_broad_group_consistency(client):
+    """
+    Stage 11.5 Regression Test:
+    Verify that /api/groups and /api/metrics adhere to the identical calculation:
+    Broad group = cluster containing more than 25% of all relevant segments.
+    Verify largest group share and broad group counts match across endpoints.
+    """
+    rg = client.get("/api/groups")
+    assert rg.status_code == 200
+    groups_data = rg.json()
+
+    rm = client.get("/api/metrics")
+    assert rm.status_code == 200
+    metrics_data = rm.json()
+
+    groups = groups_data["groups"]
+    perf = metrics_data["performance"]
+
+    # 1. Broad group rule check for every individual group
+    for g in groups:
+        expected_is_broad = bool(g["pct_of_dataset"] > 25.0)
+        assert g["is_broad_group"] == expected_is_broad, (
+            f"Group {g['group_id']} has is_broad_group={g['is_broad_group']} "
+            f"but pct_of_dataset={g['pct_of_dataset']} (rule: > 25.0%)"
+        )
+
+    # 2. Count of broad groups must agree between groups endpoint and metrics endpoint
+    groups_broad_count = sum(1 for g in groups if g["is_broad_group"])
+    metrics_broad_count = perf["broad_groups_count"]
+    assert groups_broad_count == metrics_broad_count == 0, (
+        f"Broad groups count mismatch: /api/groups has {groups_broad_count}, "
+        f"/api/metrics has {metrics_broad_count}"
+    )
+
+    # 3. Largest group share consistency
+    largest_in_groups = max(groups, key=lambda g: g["size"])
+    assert perf["largest_group_id"] == largest_in_groups["group_id"]
+    assert perf["largest_group_clips"] == largest_in_groups["size"]
+    assert abs(perf["largest_group_share_pct"] - largest_in_groups["pct_of_dataset"]) < 1e-2
+    assert perf["largest_group_share_pct"] <= 25.0
+
+

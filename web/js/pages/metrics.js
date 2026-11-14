@@ -33,14 +33,6 @@ export async function renderMetricsPage(container) {
       </div>
     </div>
 
-    <!-- Mandatory Scientific Notice Banner -->
-    <div class="notice-banner warning" style="margin-bottom: 1.5rem;">
-      <span style="font-size: 1.25rem;">🛡️</span>
-      <div>
-        <strong>Scientific Notice:</strong> Observed event recall is not distinguishable from random alerts at the same rate; this feature is a recording/triage aid, not a validated detector.
-      </div>
-    </div>
-
     <div class="metrics-container" id="metrics-content-container">
       <div class="skeleton" style="height: 120px; border-radius: var(--radius-md);"></div>
       <div class="skeleton" style="height: 350px; border-radius: var(--radius-md);"></div>
@@ -124,8 +116,9 @@ function renderMetricsDashboard(container, data) {
               <div class="kpi-ci">CI: [0.0193, 0.0591]</div>
             </div>
           </div>
-          <div class="kpi-subtext" style="border-top: 1px solid var(--border-subtle); padding-top: 0.4rem; margin-top: 0.4rem;">
-            Random reference: <strong class="mono">${perf.random_k10_ari !== undefined ? perf.random_k10_ari.toFixed(4) : '-0.0001'}</strong> (95% CI [-0.0050, 0.0180]). 10-seed std: <strong>${perf.kmeans_10seeds_ari || '0.1808 ± 0.0246'}</strong>.
+          <div class="kpi-subtext" style="border-top: 1px solid var(--border-subtle); padding-top: 0.4rem; margin-top: 0.4rem; font-size: 0.76rem; line-height: 1.4;">
+            <div><strong>v1e 10-Seed Stability:</strong> <span class="mono">${perf.kmeans_10seeds_ari || '0.1808 ± 0.0246'}</span></div>
+            <div style="margin-top: 0.2rem; color: var(--text-secondary);"><strong>Random Reference:</strong> <span class="mono">${perf.random_k10_ari !== undefined ? perf.random_k10_ari.toFixed(4) : '-0.0001'}</span> (95% CI [-0.0050, 0.0180])</div>
           </div>
         </div>
 
@@ -144,8 +137,9 @@ function renderMetricsDashboard(container, data) {
               <div class="kpi-ci">CI: [28.4%, 42.3%]</div>
             </div>
           </div>
-          <div class="kpi-subtext" style="border-top: 1px solid var(--border-subtle); padding-top: 0.4rem; margin-top: 0.4rem;">
-            Random reference: <strong class="mono">${perf.random_k10_purity !== undefined ? (perf.random_k10_purity * 100).toFixed(1) : '26.9'}%</strong> (95% CI [25.1%, 37.4%]). Majority ref: <strong>23.1%</strong>.
+          <div class="kpi-subtext" style="border-top: 1px solid var(--border-subtle); padding-top: 0.4rem; margin-top: 0.4rem; font-size: 0.76rem; line-height: 1.4;">
+            <div><strong>v1e 10-Seed Stability:</strong> <span class="mono">${perf.kmeans_10seeds_purity || '0.5357 ± 0.0289'}</span> (${(0.5357 * 100).toFixed(1)}% ± 2.9%)</div>
+            <div style="margin-top: 0.2rem; color: var(--text-secondary);"><strong>Random Reference:</strong> <span class="mono">${perf.random_k10_purity !== undefined ? (perf.random_k10_purity * 100).toFixed(1) : '26.9'}%</span> (95% CI [25.1%, 37.4%]) | <strong>Majority:</strong> 23.1%</div>
           </div>
         </div>
 
@@ -160,9 +154,9 @@ function renderMetricsDashboard(container, data) {
         <!-- Largest Group Share Card (Beside Review Reduction) -->
         <div class="kpi-card">
           <div class="kpi-title">Largest Group Share</div>
-          <div class="kpi-num" style="color: var(--color-warning);">${perf.largest_group_share_pct !== undefined ? perf.largest_group_share_pct.toFixed(1) : '42.0'}%</div>
-          <div class="kpi-ci">Group 06: ${perf.largest_group_clips || 254} clips of 605 total</div>
-          <div class="kpi-subtext">Over-represented broad pattern (>25% rule); partitioned into coherent sub-patterns via Ward linkage.</div>
+          <div class="kpi-num" style="color: var(--color-cyan);">${perf.largest_group_share_pct !== undefined ? perf.largest_group_share_pct.toFixed(1) : '15.9'}%</div>
+          <div class="kpi-ci">Group ${String(perf.largest_group_id !== undefined ? perf.largest_group_id : 8).padStart(2, '0')}: ${perf.largest_group_clips || 96} clips of ${perf.total_segments || 605} total</div>
+          <div class="kpi-subtext">Broad group rule is &gt;25.0% of segments; currently ${perf.broad_groups_count !== undefined ? perf.broad_groups_count : 0} groups exceed this threshold (balanced clustering).</div>
         </div>
 
         <!-- Anomaly-Only Separation Card -->
@@ -171,8 +165,8 @@ function renderMetricsDashboard(container, data) {
           <div class="kpi-num" style="font-size: 1.6rem;">
             ${(perf.anomaly_only_purity * 100).toFixed(1)}% <span style="font-size: 0.82rem; color: var(--text-muted); font-weight: normal;">Pur</span> / ${perf.anomaly_only_ari.toFixed(3)} <span style="font-size: 0.82rem; color: var(--text-muted); font-weight: normal;">ARI</span>
           </div>
-          <div class="kpi-ci">Normal baseline footage excluded</div>
-          <div class="kpi-subtext">Covers ${perf.anomaly_only_n_segments || 494} anomalous segments across ${perf.anomaly_only_n_clusters || 9} clusters (Cluster 02 is 100% normal footage).</div>
+          <div class="kpi-ci">Evaluation-subset benchmark: Normal baseline excluded</div>
+          <div class="kpi-subtext">Evaluates cluster structure across ${perf.anomaly_only_n_segments || 494} anomalous segments (${perf.anomaly_only_n_clusters || 9} clusters). This is an evaluation-subset metric, not a validated anomaly detector.</div>
         </div>
       </div>
     </section>

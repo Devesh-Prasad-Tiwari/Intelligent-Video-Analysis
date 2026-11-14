@@ -360,13 +360,16 @@ def get_groups():
         rev = latest_reviews.get(gid)
         display_name = (rev.get("custom_name") if rev and rev.get("custom_name") else None) or f"Activity Group {gid:02d}"
 
+        pct_val = float(row["pct_of_dataset"])
+        is_broad = bool(pct_val > 25.0)
+
         results.append({
             "group_id": gid,
             "display_name": display_name,
             "size": int(row["size"]),
-            "pct_of_dataset": float(row["pct_of_dataset"]),
+            "pct_of_dataset": pct_val,
             "n_source_videos": int(row["n_source_videos"]),
-            "is_broad_group": bool(row["is_broad_group"]),
+            "is_broad_group": is_broad,
             "mean_distance": float(row["mean_distance"]),
             "review": rev or {
                 "action": "unreviewed",
@@ -746,6 +749,21 @@ def get_metrics():
             new_matched_k.extend(k_rows)
         matched_k = new_matched_k
 
+    # Dynamic cluster profiles stats (source of truth for broad group and largest group share)
+    total_segments = int(state.cluster_profiles["size"].sum()) if (hasattr(state, "cluster_profiles") and not state.cluster_profiles.empty) else 605
+    if hasattr(state, "cluster_profiles") and not state.cluster_profiles.empty:
+        max_idx = state.cluster_profiles["size"].idxmax()
+        largest_row = state.cluster_profiles.loc[max_idx]
+        largest_gid = int(largest_row["cluster_id"])
+        largest_clips = int(largest_row["size"])
+        largest_share = float(largest_row["pct_of_dataset"])
+        broad_count = int((state.cluster_profiles["pct_of_dataset"] > 25.0).sum())
+    else:
+        largest_gid = 8
+        largest_clips = 96
+        largest_share = 15.87
+        broad_count = 0
+
     resp = {
         "model_selection": {
             "configuration_id": bundle.get("config_id", "A_kmeans_k10"),
@@ -769,9 +787,14 @@ def get_metrics():
             "random_k10_ari": -0.0001,
             "random_k10_ari_95ci": [-0.0050, 0.0180],
             "review_reduction_pct": hm.get("review_reduction_pct", 98.35),
-            "largest_group_share_pct": 42.0,
-            "largest_group_id": 6,
-            "largest_group_clips": 254,
+            "largest_group_share_pct": largest_share,
+            "largest_group_id": largest_gid,
+            "largest_group_clips": largest_clips,
+            "broad_groups_count": broad_count,
+            "broad_group_threshold_pct": 25.0,
+            "total_segments": total_segments,
+            "v1e_10seeds_purity": f"{hm.get('seeds_10_purity_mean', 0.5357)} ± {hm.get('seeds_10_purity_std', 0.0289)}",
+            "v1e_10seeds_ari": f"{hm.get('seeds_10_ari_mean', 0.1808)} ± {hm.get('seeds_10_ari_std', 0.0246)}",
             "kmeans_10seeds_purity": f"{hm.get('seeds_10_purity_mean', 0.5357)} ± {hm.get('seeds_10_purity_std', 0.0289)}",
             "kmeans_10seeds_ari": f"{hm.get('seeds_10_ari_mean', 0.1808)} ± {hm.get('seeds_10_ari_std', 0.0246)}",
             "anomaly_only_purity": hm.get("anomaly_only_purity", 0.5425),

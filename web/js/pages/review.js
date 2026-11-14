@@ -129,7 +129,7 @@ function updateHeaderStats() {
     <span>|</span>
     <span>Reviewed: <strong style="color: var(--color-success);">${reviewed}/${total}</strong></span>
     <span>|</span>
-    <span>Broad Groups: <strong style="color: var(--color-warning);">${broad}</strong></span>
+    <span title="Broad group rule: cluster containing > 25.0% of all relevant segments. Currently 0 groups exceed 25%.">Broad Groups (>25%): <strong style="color: var(--color-warning);">${broad}</strong> <span style="font-size: 0.72rem; opacity: 0.7;">ℹ️</span></span>
   `;
 }
 
@@ -250,23 +250,23 @@ async function renderDetailWorkspace() {
         </div>
       </div>
 
-      <!-- Metrics Strip -->
+      <!-- Metrics Strip with Explanatory Tooltips -->
       <div class="metrics-strip">
-        <div class="metric-box">
+        <div class="metric-box" title="Total number of 8-second video segments assigned to this activity cluster in the held-out test split">
           <div class="metric-value">${group.size}</div>
-          <div class="metric-label">Clips in Group</div>
+          <div class="metric-label">Clips in Group <span style="font-size: 0.72rem; opacity: 0.7;">ℹ️</span></div>
         </div>
-        <div class="metric-box">
+        <div class="metric-box" title="Percentage of all 605 test surveillance segments belonging to this cluster. Threshold for broad pattern is >25.0%.">
           <div class="metric-value">${group.pct_of_dataset.toFixed(1)}%</div>
-          <div class="metric-label">Dataset Share</div>
+          <div class="metric-label">Dataset Share <span style="font-size: 0.72rem; opacity: 0.7;">ℹ️</span></div>
         </div>
-        <div class="metric-box">
+        <div class="metric-box" title="Number of distinct CCTV camera viewpoints contributing footage to this activity cluster (confirms cross-camera generality)">
           <div class="metric-value">${group.n_source_videos}</div>
-          <div class="metric-label">Source Cameras</div>
+          <div class="metric-label">Source Cameras <span style="font-size: 0.72rem; opacity: 0.7;">ℹ️</span></div>
         </div>
-        <div class="metric-box">
+        <div class="metric-box" title="Mean Euclidean distance of group member embeddings from the medoid centroid in 512-d CLIP feature space. Lower values indicate tighter, more visually cohesive clusters.">
           <div class="metric-value">${group.mean_distance.toFixed(2)}</div>
-          <div class="metric-label">Centroid Spread</div>
+          <div class="metric-label">Centroid Spread <span style="font-size: 0.72rem; opacity: 0.7;">ℹ️</span></div>
         </div>
       </div>
 
@@ -294,6 +294,9 @@ async function renderDetailWorkspace() {
             <span>Reviewer Decision</span>
             <span style="font-size: 0.75rem; color: var(--text-muted); font-family: var(--font-mono);">Shortcuts: R, I, F</span>
           </div>
+
+          <!-- Dedicated Confirmation Message -->
+          <div id="save-confirmation-msg" style="display: none; padding: 0.5rem 0.75rem; border-radius: var(--radius-sm); font-size: 0.82rem; font-weight: 500; margin-bottom: 0.75rem;"></div>
 
           <div class="action-options-grid">
             <label class="action-option-label ${rev.action === 'relevant' ? 'selected' : ''}">
@@ -379,7 +382,7 @@ async function renderDetailWorkspace() {
                 <th>Segment ID</th>
                 <th>Camera ID</th>
                 <th>Time Window</th>
-                <th>Centroid Distance</th>
+                <th title="Euclidean distance in 512-d visual embedding space between this clip and the cluster medoid center">Centroid Distance <span style="font-size: 0.72rem; opacity: 0.7;">ℹ️</span></th>
               </tr>
             </thead>
             <tbody id="members-table-body">
@@ -453,23 +456,56 @@ async function renderDetailWorkspace() {
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
 
         // Update local group review state
+        const savedTimestamp = new Date().toISOString();
         group.review = {
           action: action,
           custom_name: customName || null,
           notes: notes || null,
-          timestamp: new Date().toISOString(),
+          timestamp: savedTimestamp,
         };
         if (action === 'rename' && customName) {
           group.display_name = customName;
+          if (titleElem) titleElem.textContent = customName;
         }
 
-        showToast(`Decision saved for Activity Group ${String(group.group_id).padStart(2, '0')}`, 'success');
+        // 1. Show dedicated in-card confirmation alert
+        const confirmMsg = document.getElementById('save-confirmation-msg');
+        if (confirmMsg) {
+          confirmMsg.style.display = 'block';
+          confirmMsg.style.background = 'rgba(16, 185, 129, 0.15)';
+          confirmMsg.style.border = '1px solid var(--color-success)';
+          confirmMsg.style.color = 'var(--color-success)';
+          confirmMsg.innerHTML = `✅ <strong>Saved:</strong> Marked as <em>${action.replace('_', ' ').toUpperCase()}</em> (${new Date().toLocaleTimeString()})`;
+        }
+
+        // 2. Update status pill in detail header immediately
+        const detailPill = container.querySelector('.detail-header .status-pill');
+        if (detailPill) {
+          detailPill.className = `status-pill ${action}`;
+          detailPill.textContent = action.replace('_', ' ').toUpperCase();
+        }
+
+        // 3. Update button confirmation appearance
+        saveBtn.style.background = 'var(--color-success)';
+        saveBtn.style.borderColor = 'var(--color-success)';
+        saveBtn.style.color = '#fff';
+        saveBtn.innerHTML = `<span>✅ Decision Saved!</span>`;
+
+        showToast(`✓ Decision saved for Activity Group ${String(group.group_id).padStart(2, '0')}`, 'success');
         updateHeaderStats();
         renderGroupCards();
-        await renderDetailWorkspace();
+
+        setTimeout(() => {
+          if (saveBtn) {
+            saveBtn.disabled = false;
+            saveBtn.style.background = '';
+            saveBtn.style.borderColor = '';
+            saveBtn.style.color = '';
+            saveBtn.innerHTML = `<span>💾 Save Review Decision</span>`;
+          }
+        }, 2200);
       } catch (err) {
         showToast(`Failed to save review: ${err.message}`, 'error');
-      } finally {
         if (saveBtn) {
           saveBtn.disabled = false;
           saveBtn.innerHTML = `<span>💾 Save Review Decision</span>`;

@@ -776,3 +776,4 @@ function renderTrajectoryPlot(timeline) {
 
   window.Plotly.newPlot(chartElem, [trace], layout, { responsive: true, displayModeBar: false });
 }
+

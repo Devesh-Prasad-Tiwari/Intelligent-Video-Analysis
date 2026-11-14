@@ -366,3 +366,4 @@ function updateInspectorPanel(pt) {
     openBtn.innerHTML = `<span>📁 Open Group ${String(pt.cluster_id).padStart(2, '0')} in Review</span>`;
   }
 }
+
