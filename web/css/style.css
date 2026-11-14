@@ -3824,3 +3824,56 @@ code, pre, .mono {
     padding: 0.4rem 0.5rem;
   }
 }
+
+/* ─────────────────────────────────────────────────────────────────────────────
+   Stage 12.3.9: System Performance & Operational Health Diagnostics
+   ───────────────────────────────────────────────────────────────────────────── */
+
+.system-health-section {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  padding: 1.25rem;
+  display: flex;
+  flex-direction: column;
+  gap: 1.2rem;
+  margin-top: 1.5rem;
+  box-sizing: border-box;
+  max-width: 100%;
+  overflow-x: hidden;
+}
+
+.system-health-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 0.85rem;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.latency-breakdown-bar {
+  display: flex;
+  height: 12px;
+  border-radius: 9999px;
+  overflow: hidden;
+  width: 100%;
+  background: rgba(15, 23, 42, 0.6);
+  border: 1px solid var(--border-subtle);
+  box-sizing: border-box;
+}
+
+.latency-breakdown-bar > div {
+  height: 100%;
+  transition: width 0.3s ease;
+}
+
+@media (max-width: 600px) {
+  .system-health-section {
+    padding: 0.75rem 0.5rem;
+    overflow-x: hidden;
+  }
+  .system-health-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.5rem;
+  }
+}

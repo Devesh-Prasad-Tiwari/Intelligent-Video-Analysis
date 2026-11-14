@@ -102,9 +102,12 @@ api_router = APIRouter()
 # ─────────────────────────────────────────────────────────────────────────────
 
 def init_db() -> None:
-    """Initialize SQLite database for reviewer actions."""
+    """Initialize SQLite database for reviewer actions with WAL mode and concurrency tuning."""
     DATA_DIR.mkdir(parents=True, exist_ok=True)
-    with sqlite3.connect(DB_PATH) as conn:
+    with sqlite3.connect(DB_PATH, timeout=5.0) as conn:
+        conn.execute("PRAGMA journal_mode = WAL")
+        conn.execute("PRAGMA busy_timeout = 5000")
+        conn.execute("PRAGMA synchronous = NORMAL")
         conn.execute("""
             CREATE TABLE IF NOT EXISTS reviews (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -2588,6 +2591,28 @@ def get_roi_anomaly_history_endpoint(camera_id: str, roi_id: str, limit: int = Q
 def get_roi_anomalies_summary_endpoint():
     """Retrieve aggregate summary of ROI anomaly evaluations and events across the entire system."""
     return motion_analytics_manager.get_roi_anomalies_summary()
+
+
+@api_router.get("/live/analytics/roi-anomalies/cameras-overview")
+def get_roi_cameras_overview_endpoint():
+    """
+    Stage 12.3.9: Consolidated batch endpoint returning all active camera ROI states,
+    baselines, and anomaly assessments in a single lightweight payload.
+    Replaces N*M sequential polling roundtrips from the frontend.
+    """
+    return motion_analytics_manager.get_roi_cameras_overview()
+
+
+@api_router.get("/live/diagnostics/performance")
+@api_router.get("/live/analytics/diagnostics/performance")
+def get_system_performance_diagnostics_endpoint():
+    """
+    Stage 12.3.9: Consolidated end-to-end performance and operational reliability diagnostics.
+    Returns system processing FPS, pipeline latency percentiles, memory RSS, CPU utilization,
+    frame drop metrics, and database status.
+    All sensitive stream credentials are strictly excluded.
+    """
+    return motion_analytics_manager.get_performance_diagnostics()
 
 
 @api_router.get("/live/analytics/roi-anomalies/events")

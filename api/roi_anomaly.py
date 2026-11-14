@@ -477,3 +477,4 @@ class ROIAnomalyManager:
 
 # Default singleton instance
 roi_anomaly_manager = ROIAnomalyManager()
+

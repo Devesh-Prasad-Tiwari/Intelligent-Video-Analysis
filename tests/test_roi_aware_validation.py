@@ -82,3 +82,4 @@ def test_roi_validation_determinism(temp_val_suite):
     assert res1["suite_precision"] == res2["suite_precision"]
     assert res1["suite_recall"] == res2["suite_recall"]
     assert res1["excluded_suppression_rate"] == res2["excluded_suppression_rate"]
+

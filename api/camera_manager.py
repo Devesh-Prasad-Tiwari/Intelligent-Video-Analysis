@@ -197,7 +197,9 @@ class CameraRepository:
 
     def _ensure_table(self) -> None:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        with sqlite3.connect(self.db_path) as conn:
+        with sqlite3.connect(self.db_path, timeout=5.0) as conn:
+            conn.execute("PRAGMA journal_mode = WAL")
+            conn.execute("PRAGMA busy_timeout = 5000")
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS cameras (
                     camera_id TEXT PRIMARY KEY,
@@ -222,7 +224,7 @@ class CameraRepository:
             conn.commit()
 
     def list_cameras(self) -> List[Dict[str, Any]]:
-        with sqlite3.connect(self.db_path) as conn:
+        with sqlite3.connect(self.db_path, timeout=5.0) as conn:
             conn.row_factory = sqlite3.Row
             cur = conn.cursor()
             cur.execute("""
@@ -236,7 +238,7 @@ class CameraRepository:
             return rows
 
     def get_camera(self, camera_id: str) -> Optional[Dict[str, Any]]:
-        with sqlite3.connect(self.db_path) as conn:
+        with sqlite3.connect(self.db_path, timeout=5.0) as conn:
             conn.row_factory = sqlite3.Row
             cur = conn.cursor()
             cur.execute("""
@@ -254,7 +256,7 @@ class CameraRepository:
     def add_camera(self, req: CameraRegisterRequest) -> Dict[str, Any]:
         now_str = datetime.datetime.now().isoformat()
         is_demo_val = 1 if req.is_demo else 0
-        with sqlite3.connect(self.db_path) as conn:
+        with sqlite3.connect(self.db_path, timeout=5.0) as conn:
             conn.execute("""
                 INSERT INTO cameras (
                     camera_id, camera_name, rtsp_url, location_description,
@@ -297,14 +299,14 @@ class CameraRepository:
 
         vals.append(camera_id)
         query = f"UPDATE cameras SET {', '.join(fields)} WHERE camera_id = ?"
-        with sqlite3.connect(self.db_path) as conn:
+        with sqlite3.connect(self.db_path, timeout=5.0) as conn:
             conn.execute(query, vals)
             conn.commit()
 
         return self.get_camera(camera_id)
 
     def delete_camera(self, camera_id: str) -> bool:
-        with sqlite3.connect(self.db_path) as conn:
+        with sqlite3.connect(self.db_path, timeout=5.0) as conn:
             cur = conn.cursor()
             cur.execute("DELETE FROM cameras WHERE camera_id = ?", (camera_id,))
             conn.commit()
@@ -319,7 +321,7 @@ class CameraRepository:
         resolution: Optional[str] = None,
         fps: Optional[float] = None,
     ) -> None:
-        with sqlite3.connect(self.db_path) as conn:
+        with sqlite3.connect(self.db_path, timeout=5.0) as conn:
             conn.execute("""
                 UPDATE cameras
                 SET status = ?,

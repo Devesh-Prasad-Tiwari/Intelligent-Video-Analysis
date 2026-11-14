@@ -165,3 +165,4 @@ def test_insufficient_data_handling():
     assert res["anomaly_level"] == ROIAnomalyLevel.INSUFFICIENT_DATA.value
     assert res["is_sustained_anomaly"] is False
     assert "insufficient history" in res["explanation"].lower()
+

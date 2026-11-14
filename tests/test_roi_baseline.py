@@ -175,3 +175,4 @@ def test_roi_baseline_manager_isolation_and_lifecycle():
     # Evict deleted ROI
     assert mgr.evict_deleted_roi("CAM_01", "roi_A") is True
     assert mgr.get_roi_baseline("CAM_01", "roi_A") is None
+

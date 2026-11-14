@@ -177,6 +177,8 @@ class SpatialMotionFilter:
     def __init__(self, roi_manager: Optional[ROIManager] = None, manager: Optional[ROIManager] = None):
         self.roi_manager = roi_manager or manager or default_roi_manager
         self._mask_cache: Dict[Tuple[str, str, int, int, int, bool], np.ndarray] = {}
+        self._pixel_count_cache: Dict[Tuple[str, str, int, int, int, bool], int] = {}
+        self._composite_cache: Dict[Tuple[str, int, int, int], Tuple[Optional[np.ndarray], Dict[str, np.ndarray]]] = {}
         self._roi_trackers: Dict[str, ROITracker] = {}
         self._last_known_versions: Dict[str, int] = {}
         self._lock = threading.RLock()
@@ -211,9 +213,13 @@ class SpatialMotionFilter:
         with self._lock:
             if camera_id is not None:
                 self._mask_cache = {k: v for k, v in self._mask_cache.items() if k[0] != camera_id}
+                self._pixel_count_cache = {k: v for k, v in self._pixel_count_cache.items() if k[0] != camera_id}
+                self._composite_cache = {k: v for k, v in self._composite_cache.items() if k[0] != camera_id}
                 self._last_known_versions.pop(camera_id, None)
             else:
                 self._mask_cache.clear()
+                self._pixel_count_cache.clear()
+                self._composite_cache.clear()
                 self._last_known_versions.clear()
 
     def build_effective_mask(
@@ -230,16 +236,27 @@ class SpatialMotionFilter:
             (effective_mask, per_roi_masks_dict)
             If no ROIs exist, effective_mask is None (full frame analyzed).
         """
+        curr_ver = self.roi_manager.get_config_version(camera_id)
+        composite_key = (camera_id, width, height, curr_ver)
+
+        with self._lock:
+            if rois is None and composite_key in self._composite_cache:
+                return self._composite_cache[composite_key]
+
         roi_list = rois if rois is not None else self.roi_manager.list_rois(camera_id, enabled_only=True)
         if not roi_list:
+            with self._lock:
+                if rois is None:
+                    self._composite_cache[composite_key] = (None, {})
             return None, {}
 
         # Invalidate stale cache if camera configuration version changed
-        curr_ver = self.roi_manager.get_config_version(camera_id)
         with self._lock:
             if self._last_known_versions.get(camera_id, 0) != curr_ver:
                 # Flush cache entries for this camera
                 self._mask_cache = {k: v for k, v in self._mask_cache.items() if k[0] != camera_id}
+                self._pixel_count_cache = {k: v for k, v in self._pixel_count_cache.items() if k[0] != camera_id}
+                self._composite_cache = {k: v for k, v in self._composite_cache.items() if k[0] != camera_id}
                 self._last_known_versions[camera_id] = curr_ver
 
         per_roi_masks: Dict[str, np.ndarray] = {}
@@ -273,6 +290,10 @@ class SpatialMotionFilter:
             effective_mask = cv2.bitwise_and(base_monitored, cv2.bitwise_not(union_excluded))
         else:
             effective_mask = base_monitored
+
+        with self._lock:
+            if rois is None:
+                self._composite_cache[composite_key] = (effective_mask, per_roi_masks)
 
         return effective_mask, per_roi_masks
 
@@ -331,7 +352,15 @@ class SpatialMotionFilter:
             if rmask is None or not roi.enabled:
                 continue
 
-            roi_total_pixels = max(1, int(cv2.countNonZero(rmask)))
+            # Look up cached total pixel count for this ROI geometry
+            count_key = (roi.camera_id, roi.roi_id, w, h, roi.version, roi.enabled)
+            with self._lock:
+                if count_key in self._pixel_count_cache:
+                    roi_total_pixels = self._pixel_count_cache[count_key]
+                else:
+                    roi_total_pixels = max(1, int(cv2.countNonZero(rmask)))
+                    self._pixel_count_cache[count_key] = roi_total_pixels
+
             # Intersect raw threshold with this ROI's mask
             roi_thresh = cv2.bitwise_and(thresh_mask, thresh_mask, mask=rmask)
             roi_motion_pixels = int(cv2.countNonZero(roi_thresh))

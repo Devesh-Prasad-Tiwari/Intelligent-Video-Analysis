@@ -1071,6 +1071,104 @@ export async function renderLivePage(container) {
       </div>
     </section>
 
+    <!-- Stage 12.3.9: System Performance & Operational Health Diagnostics Section -->
+    <section class="system-health-section" id="section-system-health">
+      <div class="roi-anomaly-header">
+        <div class="roi-anomaly-title">
+          <span>⚡</span>
+          <span>System Performance & Operational Health</span>
+          <span class="synthetic-pill" style="background: rgba(16, 185, 129, 0.15); color: #10b981; border-color: rgba(16, 185, 129, 0.35);">
+            Stage 12.3.9 Reliability Engine
+          </span>
+        </div>
+        <div style="display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap;">
+          <button id="btn-refresh-diagnostics" class="filter-btn" style="padding: 0.35rem 0.75rem; font-size: 0.78rem;" title="Refresh operational performance telemetry">
+            <span>🔄</span> Refresh Diagnostics
+          </button>
+        </div>
+      </div>
+
+      <!-- 6 System Health KPI Cards -->
+      <div class="system-health-grid" id="system-health-kpis">
+        <div class="roi-anom-kpi-card">
+          <span class="roi-anom-kpi-label">Active Surveillance Feeds</span>
+          <div class="roi-anom-kpi-val">
+            <span id="diag-active-cameras" style="color: #10b981;">0</span>
+            <span style="font-size: 0.72rem; color: var(--text-muted);">/ <span id="diag-total-cameras">9</span> online</span>
+          </div>
+          <span class="roi-anom-kpi-subtext" id="diag-healthy-subtext">9 healthy ingestion workers</span>
+        </div>
+
+        <div class="roi-anom-kpi-card">
+          <span class="roi-anom-kpi-label">Total Processing Rate</span>
+          <div class="roi-anom-kpi-val">
+            <span id="diag-total-fps" style="color: #06b6d4;">0.0</span>
+            <span style="font-size: 0.72rem; color: var(--text-muted);">FPS aggregate</span>
+          </div>
+          <span class="roi-anom-kpi-subtext" id="diag-fps-subtext">Target 5.0 FPS / camera</span>
+        </div>
+
+        <div class="roi-anom-kpi-card">
+          <span class="roi-anom-kpi-label">Pipeline Latency</span>
+          <div class="roi-anom-kpi-val">
+            <span id="diag-avg-latency" style="color: #10b981;">0.0</span>
+            <span style="font-size: 0.72rem; color: var(--text-muted);">ms avg</span>
+          </div>
+          <span class="roi-anom-kpi-subtext" id="diag-p95-subtext">P95: 0.0 ms</span>
+        </div>
+
+        <div class="roi-anom-kpi-card">
+          <span class="roi-anom-kpi-label">Host CPU Load</span>
+          <div class="roi-anom-kpi-val">
+            <span id="diag-cpu-pct" style="color: #06b6d4;">0.0</span>
+            <span style="font-size: 0.72rem; color: var(--text-muted);">% utilization</span>
+          </div>
+          <span class="roi-anom-kpi-subtext" id="diag-cpu-subtext">Multi-core optimized</span>
+        </div>
+
+        <div class="roi-anom-kpi-card">
+          <span class="roi-anom-kpi-label">Process Memory</span>
+          <div class="roi-anom-kpi-val">
+            <span id="diag-mem-mb" style="color: #f59e0b;">0.0</span>
+            <span style="font-size: 0.72rem; color: var(--text-muted);">MB RSS</span>
+          </div>
+          <span class="roi-anom-kpi-subtext" id="diag-mem-subtext">Zero-copy frame cache</span>
+        </div>
+
+        <div class="roi-anom-kpi-card">
+          <span class="roi-anom-kpi-label">Database Status</span>
+          <div class="roi-anom-kpi-val">
+            <span id="diag-db-mode" style="color: #10b981; font-size: 1.05rem;">WAL Active</span>
+          </div>
+          <span class="roi-anom-kpi-subtext" id="diag-db-subtext">5000ms busy timeout</span>
+        </div>
+      </div>
+
+      <!-- Granular End-to-End Pipeline Latency Distribution Bar -->
+      <div style="background: var(--bg-card); border: 1px solid var(--border-subtle); border-radius: var(--radius-md); padding: 0.85rem; display: flex; flex-direction: column; gap: 0.6rem;">
+        <div style="display: flex; justify-content: space-between; align-items: center; font-size: 0.78rem; font-weight: 700; color: var(--text-primary);">
+          <span>⏱️ End-to-End Pipeline Latency Breakdown</span>
+          <span style="font-size: 0.68rem; color: var(--text-muted); font-family: var(--font-mono);" id="diag-dropped-frames">Dropped Frames: 0</span>
+        </div>
+        <div class="latency-breakdown-bar" id="latency-meter-bar">
+          <div id="bar-ingest" style="width: 30%; background: #06b6d4;" title="Ingestion & Decode"></div>
+          <div id="bar-diff" style="width: 25%; background: #10b981;" title="OpenCV Differencing"></div>
+          <div id="bar-roi" style="width: 15%; background: #0ea5e9;" title="Spatial ROI Masking"></div>
+          <div id="bar-base" style="width: 15%; background: #f59e0b;" title="Adaptive Baseline"></div>
+          <div id="bar-anom" style="width: 10%; background: #f97316;" title="Robust Anomaly Scoring"></div>
+          <div id="bar-event" style="width: 5%; background: #84cc16;" title="Event Persistence"></div>
+        </div>
+        <div style="display: flex; flex-wrap: wrap; gap: 0.8rem; font-size: 0.68rem; color: var(--text-muted); font-family: var(--font-mono);">
+          <span><span style="color: #06b6d4;">■</span> Ingest: <strong id="lbl-ingest">0.0ms</strong></span>
+          <span><span style="color: #10b981;">■</span> Differencing: <strong id="lbl-diff">0.0ms</strong></span>
+          <span><span style="color: #0ea5e9;">■</span> Spatial Masking: <strong id="lbl-roi">0.0ms</strong></span>
+          <span><span style="color: #f59e0b;">■</span> Baseline: <strong id="lbl-base">0.0ms</strong></span>
+          <span><span style="color: #f97316;">■</span> Anomaly: <strong id="lbl-anom">0.0ms</strong></span>
+          <span><span style="color: #84cc16;">■</span> Events: <strong id="lbl-event">0.0ms</strong></span>
+        </div>
+      </div>
+    </section>
+
     <!-- Surveillance Grid Section -->
     <section style="margin-top: 1.5rem;">
       <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.85rem;">
@@ -1687,7 +1785,7 @@ export async function renderLivePage(container) {
 
   // Polling intervals while active (non-blocking)
   liveState.pollTimer = setInterval(loadCamerasData, 3000);
-  liveState.analyticsPollTimer = setInterval(loadAnalyticsData, 1500);
+  liveState.analyticsPollTimer = setInterval(loadAnalyticsData, 2000);
 }
 
 function setupLivePageEvents(container) {
@@ -2183,6 +2281,8 @@ function setupLivePageEvents(container) {
 
   if (btnRunRoiVal) btnRunRoiVal.addEventListener('click', handleRunRoiValidationSuite);
   if (btnRefreshRoiAnom) btnRefreshRoiAnom.addEventListener('click', loadRoiAnomalyDashboard);
+  const btnRefreshDiag = document.getElementById('btn-refresh-diagnostics');
+  if (btnRefreshDiag) btnRefreshDiag.addEventListener('click', loadPerformanceDiagnostics);
   if (btnCloseInspect) btnCloseInspect.addEventListener('click', closeInspectModal);
   if (formInspectAck) formInspectAck.addEventListener('submit', handleAcknowledgeRoiEventSubmit);
 
@@ -3373,7 +3473,7 @@ async function handleStartAnalytics() {
     showToast(`Motion analytics started on ${data.active_cameras} cameras!`, 'success');
 
     if (!liveState.analyticsPollTimer) {
-      liveState.analyticsPollTimer = setInterval(loadAnalyticsData, 1500);
+      liveState.analyticsPollTimer = setInterval(loadAnalyticsData, 2000);
     }
     await loadAnalyticsData();
   } catch (err) {
@@ -3550,6 +3650,7 @@ async function loadAnalyticsData() {
 
     // Stage 12.3.8: Refresh ROI Anomaly Dashboard
     await loadRoiAnomalyDashboard();
+    await loadPerformanceDiagnostics();
   } catch (err) {
     console.debug('Analytics poll note:', err);
   }
@@ -5688,34 +5789,35 @@ async function loadRoiCameraMeters() {
   const container = document.getElementById('roi-camera-anom-grid');
   if (!container) return;
 
-  const cameras = liveState.cameras || [];
-  if (cameras.length === 0) {
-    container.innerHTML = '<div style="text-align: center; color: var(--text-muted); font-size: 0.75rem; padding: 2rem;">No cameras available.</div>';
-    return;
-  }
+  try {
+    const res = await fetch('/api/live/analytics/roi-anomalies/cameras-overview');
+    if (!res.ok) return;
+    const data = await res.json();
+    const cameraList = data.cameras || [];
 
-  let cardsHtml = '';
-  let totalRoisFound = 0;
+    if (cameraList.length === 0) {
+      container.innerHTML = `
+        <div style="text-align: center; color: var(--text-muted); font-size: 0.75rem; padding: 2.5rem 1rem; background: var(--bg-surface); border-radius: var(--radius-md); border: 1px dashed var(--border-subtle);">
+          <div style="font-size: 1.8rem; margin-bottom: 0.4rem;">📐</div>
+          <div style="color: var(--text-primary); font-weight: 600; margin-bottom: 0.25rem;">No Spatial ROIs Configured</div>
+          Click <strong>📐</strong> on any camera card above to define perimeter gates, watchtower zones, or foliage exclusion zones.
+        </div>
+      `;
+      return;
+    }
 
-  for (const cam of cameras) {
-    try {
-      const roiRes = await fetch(`/api/live/cameras/${encodeURIComponent(cam.camera_id)}/rois`);
-      if (!roiRes.ok) continue;
-      const roiData = await roiRes.json();
-      const rois = roiData.rois || [];
+    let cardsHtml = '';
+    let totalRoisFound = 0;
+
+    for (const cam of cameraList) {
+      const rois = cam.rois || [];
       if (rois.length === 0) continue;
-
       totalRoisFound += rois.length;
       let roisHtml = '';
 
       for (const r of rois) {
-        const [blRes, anomRes] = await Promise.all([
-          fetch(`/api/live/cameras/${encodeURIComponent(cam.camera_id)}/rois/${encodeURIComponent(r.roi_id)}/baseline`).catch(() => null),
-          fetch(`/api/live/cameras/${encodeURIComponent(cam.camera_id)}/rois/${encodeURIComponent(r.roi_id)}/anomaly`).catch(() => null),
-        ]);
-
-        const bl = (blRes && blRes.ok) ? await blRes.json() : null;
-        const anom = (anomRes && anomRes.ok) ? await anomRes.json() : null;
+        const bl = r.baseline;
+        const anom = r.anomaly;
 
         const curEnergy = anom ? anom.raw_energy : (bl ? bl.current_motion_energy : 0.0);
         const median = bl ? bl.rolling_median : 0.0;
@@ -5791,43 +5893,45 @@ async function loadRoiCameraMeters() {
           </div>
         </div>
       `;
-    } catch (_) {}
-  }
+    }
 
-  if (totalRoisFound === 0) {
-    container.innerHTML = `
-      <div style="text-align: center; color: var(--text-muted); font-size: 0.75rem; padding: 2.5rem 1rem; background: var(--bg-surface); border-radius: var(--radius-md); border: 1px dashed var(--border-subtle);">
-        <div style="font-size: 1.8rem; margin-bottom: 0.4rem;">📐</div>
-        <div style="color: var(--text-primary); font-weight: 600; margin-bottom: 0.25rem;">No Spatial ROIs Configured</div>
-        Click <strong>📐</strong> on any camera card above to define perimeter gates, watchtower zones, or foliage exclusion zones.
-      </div>
-    `;
-    return;
-  }
+    if (totalRoisFound === 0) {
+      container.innerHTML = `
+        <div style="text-align: center; color: var(--text-muted); font-size: 0.75rem; padding: 2.5rem 1rem; background: var(--bg-surface); border-radius: var(--radius-md); border: 1px dashed var(--border-subtle);">
+          <div style="font-size: 1.8rem; margin-bottom: 0.4rem;">📐</div>
+          <div style="color: var(--text-primary); font-weight: 600; margin-bottom: 0.25rem;">No Spatial ROIs Configured</div>
+          Click <strong>📐</strong> on any camera card above to define perimeter gates, watchtower zones, or foliage exclusion zones.
+        </div>
+      `;
+      return;
+    }
 
-  container.innerHTML = cardsHtml;
+    container.innerHTML = cardsHtml;
 
-  container.querySelectorAll('.btn-reset-roi-bl').forEach((btn) => {
-    btn.addEventListener('click', async (e) => {
-      e.stopPropagation();
-      const camId = btn.getAttribute('data-cam');
-      const roiId = btn.getAttribute('data-roi');
-      if (!camId || !roiId) return;
-      try {
-        const res = await fetch(`/api/live/cameras/${encodeURIComponent(camId)}/rois/${encodeURIComponent(roiId)}/baseline/reset`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ reset_reason: 'Operator manual recalibration' }),
-        });
-        if (res.ok) {
-          showToast(`Baseline reset for ROI '${roiId}'`, 'info');
-          await loadRoiAnomalyDashboard();
+    container.querySelectorAll('.btn-reset-roi-bl').forEach((btn) => {
+      btn.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        const camId = btn.getAttribute('data-cam');
+        const roiId = btn.getAttribute('data-roi');
+        if (!camId || !roiId) return;
+        try {
+          const res = await fetch(`/api/live/cameras/${encodeURIComponent(camId)}/rois/${encodeURIComponent(roiId)}/baseline/reset`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ reset_reason: 'Operator manual recalibration' }),
+          });
+          if (res.ok) {
+            showToast(`Baseline reset for ROI '${roiId}'`, 'info');
+            await loadRoiAnomalyDashboard();
+          }
+        } catch (err) {
+          showToast(`Failed to reset baseline: ${err.message}`, 'error');
         }
-      } catch (err) {
-        showToast(`Failed to reset baseline: ${err.message}`, 'error');
-      }
+      });
     });
-  });
+  } catch (err) {
+    console.debug('Optimized loadRoiCameraMeters note:', err);
+  }
 }
 
 async function loadRoiEventsTable(filter = 'ALL') {
@@ -6061,5 +6165,81 @@ async function handleRunRoiValidationSuite() {
       btn.disabled = false;
       btn.innerHTML = '<span>🧪</span> Run 10-Scenario Synthetic Validation';
     }
+  }
+}
+
+
+async function loadPerformanceDiagnostics() {
+  try {
+    const res = await fetch('/api/live/diagnostics/performance');
+    if (!res.ok) return;
+    const diag = await res.json();
+
+    const elAct = document.getElementById('diag-active-cameras');
+    const elTot = document.getElementById('diag-total-cameras');
+    const elHlthSub = document.getElementById('diag-healthy-subtext');
+    const elFps = document.getElementById('diag-total-fps');
+    const elAvgLat = document.getElementById('diag-avg-latency');
+    const elP95Sub = document.getElementById('diag-p95-subtext');
+    const elCpu = document.getElementById('diag-cpu-pct');
+    const elMem = document.getElementById('diag-mem-mb');
+    const elDbMode = document.getElementById('diag-db-mode');
+    const elDbSub = document.getElementById('diag-db-subtext');
+    const elDrops = document.getElementById('diag-dropped-frames');
+
+    if (elAct) elAct.textContent = diag.active_camera_count ?? 0;
+    if (elTot) elTot.textContent = diag.total_cameras ?? 9;
+    if (elHlthSub) elHlthSub.textContent = `${diag.healthy_camera_count ?? 0} healthy ingestion workers`;
+    if (elFps) elFps.textContent = (diag.total_processing_fps || 0).toFixed(1);
+    if (elAvgLat) elAvgLat.textContent = (diag.avg_pipeline_latency_ms || 0).toFixed(1);
+    if (elP95Sub) elP95Sub.textContent = `P95: ${(diag.p95_pipeline_latency_ms || 0).toFixed(1)} ms`;
+    if (elCpu) elCpu.textContent = (diag.cpu_utilization_pct || 0).toFixed(1);
+    if (elMem) elMem.textContent = (diag.python_memory_mb || 0).toFixed(1);
+
+    if (diag.db_status) {
+      if (elDbMode) elDbMode.textContent = `${diag.db_status.journal_mode || 'WAL'} Active`;
+      if (elDbSub) elDbSub.textContent = `${diag.db_status.busy_timeout_ms || 5000}ms timeout • ${diag.db_status.size_mb || 0} MB`;
+    }
+    if (elDrops) elDrops.textContent = `Dropped Frames: ${diag.dropped_frame_count ?? 0}`;
+
+    // Update latency breakdown meters
+    const bd = diag.latency_breakdown || {};
+    const tIngest = bd.ingestion_ms || 0.5;
+    const tDiff = bd.differencing_ms || 0.5;
+    const tRoi = bd.roi_filtering_ms || 0.5;
+    const tBase = bd.baseline_ms || 0.5;
+    const tAnom = bd.anomaly_ms || 0.5;
+    const tEvt = bd.event_ms || 0.5;
+    const total = tIngest + tDiff + tRoi + tBase + tAnom + tEvt || 1.0;
+
+    const barIng = document.getElementById('bar-ingest');
+    const barDif = document.getElementById('bar-diff');
+    const barRoi = document.getElementById('bar-roi');
+    const barBas = document.getElementById('bar-base');
+    const barAnom = document.getElementById('bar-anom');
+    const barEvt = document.getElementById('bar-event');
+
+    if (barIng) barIng.style.width = `${(tIngest / total * 100).toFixed(1)}%`;
+    if (barDif) barDif.style.width = `${(tDiff / total * 100).toFixed(1)}%`;
+    if (barRoi) barRoi.style.width = `${(tRoi / total * 100).toFixed(1)}%`;
+    if (barBas) barBas.style.width = `${(tBase / total * 100).toFixed(1)}%`;
+    if (barAnom) barAnom.style.width = `${(tAnom / total * 100).toFixed(1)}%`;
+    if (barEvt) barEvt.style.width = `${(tEvt / total * 100).toFixed(1)}%`;
+
+    const lblIng = document.getElementById('lbl-ingest');
+    const lblDif = document.getElementById('lbl-diff');
+    const lblRoi = document.getElementById('lbl-roi');
+    const lblBas = document.getElementById('lbl-base');
+    const lblAnom = document.getElementById('lbl-anom');
+    const lblEvt = document.getElementById('lbl-event');
+
+    if (lblIng) lblIng.textContent = `${tIngest.toFixed(1)}ms`;
+    if (lblDif) lblDif.textContent = `${tDiff.toFixed(1)}ms`;
+    if (lblRoi) lblRoi.textContent = `${tRoi.toFixed(1)}ms`;
+    if (lblBas) lblBas.textContent = `${tBase.toFixed(1)}ms`;
+    if (lblAnom) lblAnom.textContent = `${tAnom.toFixed(1)}ms`;
+    if (lblEvt) lblEvt.textContent = `${tEvt.toFixed(1)}ms`;
+  } catch (err) {
+    console.debug('Performance diagnostics poll note:', err);
   }
 }

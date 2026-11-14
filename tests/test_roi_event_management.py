@@ -232,3 +232,4 @@ def test_event_query_filters(temp_event_mgr):
     assert len(mgr.list_events(region_type="HIGH_PRIORITY")) == 1
     assert len(mgr.list_events(region_type="MONITORED")) == 1
     assert len(mgr.list_events(region_type="LOW_PRIORITY")) == 1
+

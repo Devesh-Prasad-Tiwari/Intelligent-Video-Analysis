@@ -396,3 +396,4 @@ class ROIBaselineManager:
 
 # Default singleton instance
 roi_baseline_manager = ROIBaselineManager()
+
