@@ -147,7 +147,7 @@ function renderMetricsDashboard(container, data) {
         <div class="kpi-card">
           <div class="kpi-title">Review Workload Reduction</div>
           <div class="kpi-num success">${perf.review_reduction_pct.toFixed(2)}%</div>
-          <div class="kpi-ci">Triage: 605 clips → 10 representative medoids</div>
+          <div class="kpi-ci">Triage: 605 clips → 10 centroid-nearest representatives</div>
           <div class="kpi-subtext">Review reduction is the share of clips not opened first, not a claim that groups are homogeneous.</div>
         </div>
 

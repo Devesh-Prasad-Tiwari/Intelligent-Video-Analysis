@@ -1181,16 +1181,35 @@ class MotionAnalyticsManager:
                 pass
 
         total_processing_fps = round(sum(per_camera_fps.values()), 1)
-        avg_latency = round(float(np.mean(all_latencies)), 2) if all_latencies else 0.0
-        p95_latency = round(float(np.percentile(all_latencies, 95)), 2) if all_latencies else 0.0
+        if all_latencies:
+            lat_mean = round(float(np.mean(all_latencies)), 2)
+            lat_median = round(float(np.median(all_latencies)), 2)
+            lat_p50 = lat_median
+            lat_p95 = round(float(np.percentile(all_latencies, 95)), 2)
+            lat_p99 = round(float(np.percentile(all_latencies, 99)), 2)
+            lat_max = round(float(np.max(all_latencies)), 2)
+        else:
+            lat_mean = lat_median = lat_p50 = lat_p95 = lat_p99 = lat_max = 0.0
 
         try:
             cpu_pct = float(psutil.cpu_percent(interval=None))
             proc = psutil.Process()
-            mem_mb = round(proc.memory_info().rss / (1024 * 1024), 2)
+            mem_info = proc.memory_info()
+            mem_rss_mb = round(mem_info.rss / (1024 * 1024), 2)
+            mem_vms_mb = round(mem_info.vms / (1024 * 1024), 2)
+            sys_mem = psutil.virtual_memory()
+            sys_total_mb = round(sys_mem.total / (1024 * 1024), 2)
+            sys_used_mb = round(sys_mem.used / (1024 * 1024), 2)
+            sys_pct = float(sys_mem.percent)
+            num_threads = int(proc.num_threads())
         except Exception:
             cpu_pct = 0.0
-            mem_mb = 0.0
+            mem_rss_mb = 0.0
+            mem_vms_mb = 0.0
+            sys_total_mb = 0.0
+            sys_used_mb = 0.0
+            sys_pct = 0.0
+            num_threads = 0
 
         db_path_obj = pathlib.Path(self.camera_manager.repository.db_path)
         db_size_bytes = db_path_obj.stat().st_size if db_path_obj.exists() else 0
@@ -1213,9 +1232,20 @@ class MotionAnalyticsManager:
             "total_processing_fps": total_processing_fps,
             "per_camera_fps": per_camera_fps,
             "cpu_utilization_pct": cpu_pct,
-            "python_memory_mb": mem_mb,
-            "avg_pipeline_latency_ms": avg_latency,
-            "p95_pipeline_latency_ms": p95_latency,
+            "process_rss_mb": mem_rss_mb,
+            "process_vms_mb": mem_vms_mb,
+            "python_memory_mb": mem_rss_mb,
+            "system_memory_total_mb": sys_total_mb,
+            "system_memory_used_mb": sys_used_mb,
+            "system_memory_pct": sys_pct,
+            "active_threads": num_threads,
+            "active_camera_workers": active_cams,
+            "avg_pipeline_latency_ms": lat_mean,
+            "median_pipeline_latency_ms": lat_median,
+            "p50_pipeline_latency_ms": lat_p50,
+            "p95_pipeline_latency_ms": lat_p95,
+            "p99_pipeline_latency_ms": lat_p99,
+            "max_pipeline_latency_ms": lat_max,
             "dropped_frame_count": dropped_frames_total,
             "active_anomalies_count": active_anomalies_count,
             "active_roi_events_count": active_roi_events,

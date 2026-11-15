@@ -34,7 +34,7 @@ export async function renderReviewPage(container) {
       <div>
         <h1 class="page-title">📁 Activity Groups Review</h1>
         <p class="page-caption">
-          Inspect unsupervised CCTV activity clusters, review representative medoid clips,
+          Inspect unsupervised CCTV activity clusters, review centroid-nearest representative clips,
           validate activity signatures, and partition broad patterns.
         </p>
       </div>
@@ -242,7 +242,7 @@ async function renderDetailWorkspace() {
             ${group.is_broad_group ? '<span class="badge-broad">Broad Pattern >25%</span>' : ''}
           </h2>
           <div style="font-size: 0.82rem; color: var(--text-secondary); margin-top: 0.3rem;">
-            Representative medoid segment: <strong class="mono" style="color: var(--color-cyan);">${rep.segment_id || 'N/A'}</strong>
+            Centroid-nearest representative segment: <strong class="mono" style="color: var(--color-cyan);">${rep.segment_id || 'N/A'}</strong>
           </div>
         </div>
         <div class="status-pill ${rev.action || 'unreviewed'}" style="font-size: 0.85rem; padding: 0.3rem 0.75rem;">
@@ -264,7 +264,7 @@ async function renderDetailWorkspace() {
           <div class="metric-value">${group.n_source_videos}</div>
           <div class="metric-label">Source Cameras <span style="font-size: 0.72rem; opacity: 0.7;">ℹ️</span></div>
         </div>
-        <div class="metric-box" title="Mean Euclidean distance of group member embeddings from the medoid centroid in 512-d CLIP feature space. Lower values indicate tighter, more visually cohesive clusters.">
+        <div class="metric-box" title="Mean Euclidean distance of group member embeddings from the cluster centroid in 512-d CLIP feature space. Lower values indicate tighter, more visually cohesive clusters.">
           <div class="metric-value">${group.mean_distance.toFixed(2)}</div>
           <div class="metric-label">Centroid Spread <span style="font-size: 0.72rem; opacity: 0.7;">ℹ️</span></div>
         </div>
@@ -382,7 +382,7 @@ async function renderDetailWorkspace() {
                 <th>Segment ID</th>
                 <th>Camera ID</th>
                 <th>Time Window</th>
-                <th title="Euclidean distance in 512-d visual embedding space between this clip and the cluster medoid center">Centroid Distance <span style="font-size: 0.72rem; opacity: 0.7;">ℹ️</span></th>
+                <th title="Euclidean distance in 512-d visual embedding space between this clip and the cluster centroid">Centroid Distance <span style="font-size: 0.72rem; opacity: 0.7;">ℹ️</span></th>
               </tr>
             </thead>
             <tbody id="members-table-body">
@@ -579,11 +579,11 @@ function renderSubgroupsList(subgroups, container) {
       <div class="subgroup-title">Subgroup ${sg.subgroup_id || `${sg.parent_group_id}.${idx + 1}`}</div>
       <div style="font-size: 0.8rem; margin: 0.25rem 0;">Clips: <strong>${sg.size}</strong></div>
       <div style="font-size: 0.75rem; color: var(--text-secondary); font-family: var(--font-mono);">
-        Medoid: ${rep.segment_id || 'N/A'}<br>
+        Representative: ${rep.segment_id || 'N/A'}<br>
         Time: ${rep.start_sec}s – ${rep.end_sec}s
       </div>
       <button class="filter-btn" style="margin-top: 0.5rem; width: 100%;" id="btn-play-subgroup-${idx}">
-        ▶️ Play Medoid
+        ▶️ Play Representative Clip
       </button>
     `;
 

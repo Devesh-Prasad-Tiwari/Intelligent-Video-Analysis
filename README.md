@@ -119,7 +119,7 @@ Outputs:
 |---|:---:|---|
 | **Test Cluster Purity** | **0.5405** | 95% Bootstrap CI: **[0.5055, 0.6759]** (vs 0.2314 Majority Ref, +30.9%) |
 | **Test Adjusted Rand Index (ARI)** | **0.1814** | 95% Bootstrap CI: **[0.1464, 0.3161]** (vs 0.0000 Random Ref) |
-| **Review Workload Reduction** | **98.35%** | 605 segments partitioned into 10 representative medoids |
+| **Review Workload Reduction** | **98.35%** | 605 segments partitioned into 10 centroid-nearest representative clips |
 | **KMeans 10-Seed Stability** | — | Purity: **0.5357 ± 0.0289** \| ARI: **0.1808 ± 0.0246** |
 | **Anomaly-Only Separation** | — | Purity: **0.5425** \| ARI: **0.1465** (Normal excluded) |
 | **Single-Video Clusters** | **0 / 10** | Zero camera-collapsed clusters |
@@ -176,7 +176,7 @@ UI Features:
 - **Purity-Free Review View**: One representative clip per group with video player, size, camera spread, and member lists.
 - **Reviewer Action Buttons**: Mark Relevant, Mark Irrelevant, Flag for follow-up, or Rename Group.
 - **Dynamic Sub-Clustering**: "Split this group" button for broad groups (>25% footage).
-- **Interactive UMAP Scatter**: 2D projection of surveillance clips with medoid markers.
+- **Interactive UMAP Scatter**: 2D projection of surveillance clips with centroid-nearest representative markers.
 - **Dedicated Metrics & Limitations Tab**: Ground truth benchmark tables, error bars, bootstrap CIs, and failure modes.
 
 ### Stage 8 — Upload Analysis Pipeline (`POST /analyze`)
@@ -1306,33 +1306,28 @@ Key optimizations applied:
 4. **SQLite Concurrency & WAL Mode**: Configured `PRAGMA journal_mode=WAL;` and `PRAGMA busy_timeout=5000;` on SQLite connection pools, preventing thread lock contention between worker event ingestion and UI audit queries.
 5. **Worker Isolation & Adaptive Frame Skipping**: Independent background worker threads with bounded 60-frame ring buffers prevent streaming pipeline lockups even under artificial 200 ms downstream latency.
 
-#### B. Multi-Camera Scalability Benchmark
-Measured on production test host (Windows, 9 simultaneous simulated CCTV feeds):
-- **1 Camera**: 5.6 FPS | CPU: 1.8% | RAM: 41.1 MB | Pipeline Latency: 22.0 ms
-- **3 Cameras**: 16.2 FPS | CPU: 5.0% | RAM: 41.1 MB | Pipeline Latency: 22.2 ms
-- **6 Cameras**: 31.8 FPS | CPU: 13.6% | RAM: 41.1 MB | Pipeline Latency: 22.2 ms
-- **9 Cameras**: 46.8 aggregate FPS | CPU: 11.5% | RAM: 41.1 MB | Pipeline Latency: 21.4 ms
+#### B. Multi-Camera Scalability Benchmark (Consistent psutil Process RSS Scope)
+Measured on production test host (Windows, 9 simultaneous simulated CCTV feeds, dedicated FastAPI server process):
+- **1 Camera**: 5.0 FPS | CPU: 22.4% | Avg RSS: 584.3 MB (Peak: 585.9 MB) | VMS: 1267.2 MB | Pipeline Latency (Mean): 22.60 ms | P95: 40.10 ms
+- **3 Cameras**: 15.0 FPS | CPU: 18.9% | Avg RSS: 662.3 MB (Peak: 667.6 MB) | VMS: 1382.3 MB | Pipeline Latency (Mean): 24.70 ms | P95: 45.97 ms
+- **6 Cameras**: 29.9 FPS | CPU: 20.1% | Avg RSS: 758.1 MB (Peak: 761.2 MB) | VMS: 1478.7 MB | Pipeline Latency (Mean): 29.00 ms | P95: 51.92 ms
+- **9 Cameras**: 44.9 aggregate FPS | CPU: 19.8% | Avg RSS: 853.0 MB (Peak: 856.3 MB) | VMS: 1580.4 MB | Pipeline Latency (Mean): 30.90 ms | P95: 55.93 ms
 
-### 2. Full Pipeline Latency Micro-Instrumentation
+### 2. Full Pipeline Latency Micro-Instrumentation & Timing Boundaries
 
-Every stage of the analytics lifecycle is instrumented in microseconds ($\mu\text{s}$) with running exponential moving averages:
-- **Ingestion**: Zero-copy frame retrieval from camera worker buffer (~0.05 ms).
-- **Differencing**: Grayscale conversion, Gaussian blur, frame diff, thresholding, and morphological opening (~2.10 ms).
-- **ROI Filtering**: Memoized binary mask application and contour extraction (~0.45 ms).
-- **Baseline Learning**: Median & MAD running buffer updates (~0.12 ms).
-- **Anomaly Scoring**: Robust Z-score evaluation and persistence state update (~0.08 ms).
-- **Event Management**: SQLite event lifecycle tracking & deduplication (~0.85 ms).
-- **API Serialization**: Aggregate JSON payload formatting (~1.10 ms).
+The platform strictly separates two distinct timing scopes:
+1. **Algorithmic Processing Latency (4.75 ms / frame)**: Measures pure active CPU execution time across pipeline stages (differencing: 2.10 ms, ROI masking: 0.45 ms, baseline updates: 0.12 ms, anomaly scoring: 0.08 ms, SQLite event persistence: 0.85 ms, API serialization: 1.10 ms).
+2. **End-to-End Pipeline Latency (22.60 ms – 30.90 ms / frame)**: Measures wall-clock elapsed time from frame decode epoch in `CameraStreamWorker` through queue buffering, analytics dispatch, database update, and payload delivery (P95 bounded at 55.93 ms at 9 cameras, well within the 200 ms real-time frame budget).
 
 Exposed via `GET /api/live/diagnostics/performance` and visualized directly on the surveillance dashboard.
 
 ### 3. System Performance & Operational Health Web Dashboard
 
 The Live Monitor UI includes a dedicated **System Performance & Operational Health** panel featuring:
-- **6 Real-Time Metric Badges**: Aggregate FPS, Host CPU %, Process RAM, SQLite Status, Active Workers, and Pipeline Latency.
+- **6 Real-Time Metric Badges**: Aggregate FPS, Host CPU %, Process RAM (RSS), SQLite Status, Active Workers, and Pipeline Latency.
 - **Segmented Latency Bar**: Visual breakdown of pipeline stages color-coded with the operational palette.
 - **Diagnostics Refresh Trigger**: Operator-initiated cache diagnostic polling.
-- **Responsive Guarantee**: Zero horizontal overflow (`0px`) across Desktop (1920x1080), Laptop (1366x768), Tablet (1024x768, 768x1024), and Mobile (390x844).
+- **Responsive Guarantee**: Zero horizontal overflow (`0px`) across Desktop (1920x1080), Laptop (1366x768), Tablet (1024x768, 768x1024), and Mobile (390x844 verified with Chrome DevTools Protocol `window.innerWidth === 390` and `clientWidth === 390`).
 
 ### 4. 15-Scenario Comprehensive Validation Suite
 

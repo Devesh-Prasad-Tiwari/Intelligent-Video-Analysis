@@ -367,7 +367,7 @@ def assign_to_centroids(
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# 4. Representatives / Medoids
+# 4. Representatives / Centroid-Nearest Clips
 # ─────────────────────────────────────────────────────────────────────────────
 
 def find_cluster_medoids(
@@ -378,7 +378,10 @@ def find_cluster_medoids(
     active_cluster_ids: list[int],
 ) -> list[dict[str, Any]]:
     """
-    Find the medoid segment (closest sample to centroid) for each cluster.
+    Find the centroid-nearest representative segment (closest sample to cluster centroid) for each cluster.
+
+    Mathematical definition:
+        m_k = argmin_{x in S_k} ||x - mu_k||_2
 
     Returns list of dicts with cluster_id, medoid_segment_id, distance_to_centroid, cluster_size.
     """

@@ -52,7 +52,7 @@ export async function renderUmapPage(container) {
       <span>ℹ️</span>
       <div>
         <strong>Manifold Notice:</strong> 2D projection for visualization only; distances in this map are not exact.
-        Clustering decisions and medoids are computed in the native 512-dimensional embedding space.
+        Clustering decisions and representative clips are computed in the native 512-dimensional embedding space.
       </div>
     </div>
 
@@ -243,7 +243,7 @@ function renderUmapPlot() {
         x: reps.map((p) => p.x),
         y: reps.map((p) => p.y),
         mode: 'markers',
-        name: `Grp ${String(cid).padStart(2, '0')} Medoid`,
+        name: `Grp ${String(cid).padStart(2, '0')} Rep`,
         legendgroup: `group_${cid}`,
         showlegend: false, // share legend with regular trace
         marker: {
@@ -255,7 +255,7 @@ function renderUmapPlot() {
         },
         customdata: reps,
         hovertemplate:
-          '<b>⭐ Medoid: %{customdata.segment_id}</b><br>' +
+          '<b>⭐ Representative: %{customdata.segment_id}</b><br>' +
           'Activity Group: Grp ' + String(cid).padStart(2, '0') + '<br>' +
           'Camera: %{customdata.video_id}<br>' +
           'Centroid Distance: %{customdata.distance_to_centroid:.4f}<br>' +
@@ -354,7 +354,7 @@ function updateInspectorPanel(pt) {
     `;
   }
 
-  if (sidElem) sidElem.textContent = pt.segment_id + (pt.is_representative ? ' (⭐ Medoid)' : '');
+  if (sidElem) sidElem.textContent = pt.segment_id + (pt.is_representative ? ' (⭐ Representative)' : '');
   if (vidElem) vidElem.textContent = pt.video_id;
   if (grpElem) grpElem.textContent = `Group ${String(pt.cluster_id).padStart(2, '0')}`;
   if (distElem) distElem.textContent = pt.distance_to_centroid.toFixed(4);
