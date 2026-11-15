@@ -316,6 +316,7 @@ class AnalysisEngine:
                 "upload_id": upload_id,
                 "video_name": video_path.name,
                 "video_path": str(video_path),
+                "video_stream_url": f"/api/analyze/{upload_id}/video",
                 "duration_sec": round(duration_sec, 2),
                 "total_frames": total_frames,
                 "fps": round(fps, 2),

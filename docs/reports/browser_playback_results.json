@@ -1,0 +1,36 @@
+{
+  "initial_load": {
+    "currentSrc": "http://127.0.0.1:8000/api/analyze/up_1794750137_e140e6/video",
+    "currentTime": 0,
+    "duration": 169.598005,
+    "error": null,
+    "networkState": 1,
+    "paused": true,
+    "readyState": 4,
+    "videoHeight": 240,
+    "videoWidth": 320
+  },
+  "play_test": {
+    "currentTime": 1.996116,
+    "paused": false
+  },
+  "pause_test": {
+    "currentTime": 2.000913,
+    "paused": true
+  },
+  "seek_forward": {
+    "currentTime": 25.561423,
+    "paused": false,
+    "playingBlock": "20"
+  },
+  "seek_backward": {
+    "currentTime": 9.471267,
+    "paused": false,
+    "playingBlock": "4"
+  },
+  "error_handling": {
+    "detail": "Video file not found or inaccessible (HTTP 404). [/api/analyze/up_1794750137_e140e6/video]",
+    "overlayDisplay": "flex",
+    "title": "Surveillance Video Unavailable"
+  }
+}

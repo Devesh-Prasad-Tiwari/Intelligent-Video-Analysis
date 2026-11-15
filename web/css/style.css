@@ -1489,6 +1489,19 @@ code, pre, .mono {
   filter: brightness(1.2);
 }
 
+.timeline-segment-block.playing {
+  outline: 2px solid var(--color-cyan);
+  outline-offset: 1px;
+  transform: scaleY(1.25);
+  z-index: 2;
+  box-shadow: 0 0 10px rgba(6, 182, 212, 0.7);
+}
+
+@keyframes spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
 .merged-groups-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));

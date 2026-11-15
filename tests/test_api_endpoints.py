@@ -245,3 +245,53 @@ def test_broad_group_consistency(client):
     assert perf["largest_group_share_pct"] <= 25.0
 
 
+def test_analyze_video_stream_endpoint(client):
+    """Verify that /api/analyze/{upload_id}/video returns 200 on HEAD and 206 with Range."""
+    r_head = client.head("/api/analyze/up_1794750137_e140e6/video")
+    assert r_head.status_code == 200
+    assert r_head.headers.get("accept-ranges") == "bytes"
+    assert int(r_head.headers.get("content-length", 0)) > 0
+
+    r_range = client.get("/api/analyze/up_1794750137_e140e6/video", headers={"Range": "bytes=0-1023"})
+    assert r_range.status_code == 206
+    assert "bytes 0-1023/" in r_range.headers.get("content-range", "")
+    assert len(r_range.content) == 1024
+
+
+def test_uploads_stream_fallback(client):
+    """Verify that /api/uploads/{filename}/stream resolves manifest videos and supports HTTP Range."""
+    r_head = client.head("/api/uploads/Abuse045_x264.mp4/stream")
+    assert r_head.status_code == 200
+    assert r_head.headers.get("accept-ranges") == "bytes"
+
+    r_range = client.get("/api/uploads/Abuse045_x264.mp4/stream", headers={"Range": "bytes=0-511"})
+    assert r_range.status_code == 206
+    assert "bytes 0-511/" in r_range.headers.get("content-range", "")
+    assert len(r_range.content) == 512
+
+
+def test_outputs_clip_stream(client):
+    """Verify generated merged group clips support HEAD and HTTP Range streaming."""
+    r_head = client.head("/api/outputs/up_1794750137_e140e6/clips/group_00.mp4")
+    assert r_head.status_code == 200
+    assert r_head.headers.get("accept-ranges") == "bytes"
+
+    r_range = client.get("/api/outputs/up_1794750137_e140e6/clips/group_00.mp4", headers={"Range": "bytes=100-500"})
+    assert r_range.status_code == 206
+    assert "bytes 100-500/" in r_range.headers.get("content-range", "")
+    assert len(r_range.content) == 401
+
+
+def test_stream_not_found_handling(client):
+    """Verify invalid upload IDs and missing video files return clean 404."""
+    r1 = client.get("/api/analyze/nonexistent_upload_id_12345/video")
+    assert r1.status_code == 404
+
+    r2 = client.get("/api/uploads/definitely_fake_video_file.mp4/stream")
+    assert r2.status_code == 404
+
+    r3 = client.get("/api/videos/non_existent_video_id/stream")
+    assert r3.status_code == 404
+
+
+

@@ -31,6 +31,7 @@ import sqlite3
 import threading
 import time
 from typing import Any, Optional
+import urllib.parse
 import uuid
 
 import cv2
@@ -873,25 +874,144 @@ def get_metrics():
     return sanitize_json_nan(resp)
 
 
-@api_router.get("/videos/{video_id}/stream")
+def _resolve_video_file_by_name(name_or_id: str) -> Optional[pathlib.Path]:
+    """
+    Safely resolve a video file across:
+    1. Direct upload path or prefixed upload filename in DATA_DIR / 'uploads'
+    2. Video ID or filename match in state.manifest_df
+    3. Direct recursive search in DATA_DIR / 'raw'
+    """
+    if not name_or_id:
+        return None
+
+    clean_name = pathlib.Path(name_or_id).name
+    clean_name = urllib.parse.unquote(clean_name)
+
+    # 1. Look in data/uploads
+    uploads_dir = DATA_DIR / "uploads"
+    if uploads_dir.exists():
+        direct = (uploads_dir / clean_name).resolve()
+        if direct.exists() and direct.is_file():
+            return direct
+        # Match upload pattern: e.g. up_*_filename
+        for f in uploads_dir.glob(f"*_{clean_name}"):
+            if f.is_file():
+                return f.resolve()
+        for f in uploads_dir.glob(f"*{clean_name}*"):
+            if f.is_file() and f.suffix.lower() in [".mp4", ".avi", ".mkv"]:
+                return f.resolve()
+
+    # 2. Look in manifest_df
+    if hasattr(state, "manifest_df") and state.manifest_df is not None and not state.manifest_df.empty:
+        # Check by video_id
+        if clean_name in state.manifest_df.index:
+            cand = pathlib.Path(state.manifest_df.loc[clean_name, "path"]).resolve()
+            if cand.exists() and cand.is_file():
+                return cand
+        # Check by filename in path column
+        for _, row in state.manifest_df.iterrows():
+            row_p = pathlib.Path(str(row.get("path", "")))
+            if row_p.name == clean_name:
+                cand = row_p.resolve()
+                if cand.exists() and cand.is_file():
+                    return cand
+
+    # 3. Look in data/raw
+    raw_dir = DATA_DIR / "raw"
+    if raw_dir.exists():
+        matches = list(raw_dir.rglob(clean_name))
+        if matches and matches[0].is_file():
+            return matches[0].resolve()
+
+    return None
+
+
+@api_router.api_route("/videos/{video_id}/stream", methods=["GET", "HEAD"])
 def stream_video(video_id: str):
-    """Serve local mp4 video file with HTTP Range support."""
-    if video_id not in state.manifest_df.index:
-        raise HTTPException(status_code=404, detail="Video not found.")
-    video_path = pathlib.Path(state.manifest_df.loc[video_id, "path"])
-    if not video_path.exists():
-        raise HTTPException(status_code=404, detail=f"Video file missing on disk: {video_path}")
-    return FileResponse(video_path, media_type="video/mp4")
+    """Serve local mp4 video file with HTTP Range and HEAD support."""
+    target_path: Optional[pathlib.Path] = None
+    if hasattr(state, "manifest_df") and state.manifest_df is not None and video_id in state.manifest_df.index:
+        cand = pathlib.Path(state.manifest_df.loc[video_id, "path"]).resolve()
+        if cand.exists() and cand.is_file():
+            target_path = cand
+
+    if target_path is None:
+        target_path = _resolve_video_file_by_name(video_id)
+
+    if target_path is None or not target_path.exists():
+        raise HTTPException(status_code=404, detail=f"Video '{video_id}' not found.")
+
+    return FileResponse(
+        target_path,
+        media_type="video/mp4",
+        headers={"Accept-Ranges": "bytes"}
+    )
 
 
-@api_router.get("/uploads/{filename}/stream")
+@api_router.api_route("/uploads/{filename}/stream", methods=["GET", "HEAD"])
 def stream_uploaded_video(filename: str):
-    """Serve uploaded video file from data/uploads with HTTP Range support."""
-    safe_name = pathlib.Path(filename).name
-    video_path = (DATA_DIR / "uploads" / safe_name).resolve()
-    if not video_path.exists():
-        raise HTTPException(status_code=404, detail="Uploaded video file not found.")
-    return FileResponse(video_path, media_type="video/mp4")
+    """Serve uploaded or raw video file from uploads/manifest with HTTP Range and HEAD support."""
+    target_path = _resolve_video_file_by_name(filename)
+    if target_path is None or not target_path.exists():
+        raise HTTPException(status_code=404, detail=f"Uploaded video file '{filename}' not found.")
+    return FileResponse(
+        target_path,
+        media_type="video/mp4",
+        headers={"Accept-Ranges": "bytes"}
+    )
+
+
+@api_router.api_route("/analyze/{upload_id}/video", methods=["GET", "HEAD"])
+@api_router.api_route("/analyze/{upload_id}/stream", methods=["GET", "HEAD"])
+def stream_analyzed_video(upload_id: str):
+    """
+    Serve analyzed surveillance video with HTTP Range and HEAD support for a given analysis run (upload_id).
+    Resolves the video from analysis summary, uploads directory, or manifest.
+    """
+    if not re.match(r"^[a-zA-Z0-9_\-]+$", upload_id):
+        raise HTTPException(status_code=400, detail="Invalid upload ID format.")
+
+    summary_file = OUTPUTS_DIR / upload_id / "analysis_summary.json"
+    target_path: Optional[pathlib.Path] = None
+
+    if summary_file.exists():
+        try:
+            with open(summary_file, "r", encoding="utf-8") as f:
+                summary_data = json.load(f)
+            raw_path = summary_data.get("video_path")
+            if raw_path:
+                cand = pathlib.Path(raw_path).resolve()
+                if cand.exists() and cand.is_file():
+                    target_path = cand
+            if target_path is None and summary_data.get("video_name"):
+                target_path = _resolve_video_file_by_name(summary_data["video_name"])
+        except Exception as e:
+            log.warning("Could not read analysis_summary.json for %s: %s", upload_id, e)
+
+    # Check active job if summary file not yet on disk or incomplete
+    if target_path is None and analysis_job.upload_id == upload_id and analysis_job.video_name:
+        target_path = _resolve_video_file_by_name(analysis_job.video_name)
+
+    # Check uploads directory for upload_id prefix
+    if target_path is None:
+        uploads_dir = DATA_DIR / "uploads"
+        if uploads_dir.exists():
+            for f in uploads_dir.glob(f"{upload_id}_*"):
+                if f.is_file():
+                    target_path = f.resolve()
+                    break
+
+    if target_path is None or not target_path.exists():
+        raise HTTPException(
+            status_code=404,
+            detail=f"Video file for analysis run '{upload_id}' not found on server."
+        )
+
+    return FileResponse(
+        target_path,
+        media_type="video/mp4",
+        headers={"Accept-Ranges": "bytes"}
+    )
 
 
 @api_router.post("/analyze/start")
@@ -1060,10 +1180,10 @@ async def analyze_video_endpoint(
         raise HTTPException(status_code=500, detail=f"Analysis failed: {str(e)}")
 
 
-@api_router.get("/outputs/{upload_id}/{file_path:path}")
+@api_router.api_route("/outputs/{upload_id}/{file_path:path}", methods=["GET", "HEAD"])
 def serve_output_file(upload_id: str, file_path: str):
     """
-    Serve generated analysis artifacts (clips, key frames, JSON summaries).
+    Serve generated analysis artifacts (clips, key frames, JSON summaries) with HTTP Range and HEAD support.
     """
     full_path = (OUTPUTS_DIR / upload_id / file_path).resolve()
     if not str(full_path).startswith(str(OUTPUTS_DIR.resolve())):
@@ -1074,13 +1194,15 @@ def serve_output_file(upload_id: str, file_path: str):
     ext = full_path.suffix.lower()
     media_types = {
         ".mp4": "video/mp4",
+        ".avi": "video/x-msvideo",
         ".jpg": "image/jpeg",
         ".jpeg": "image/jpeg",
         ".png": "image/png",
         ".json": "application/json",
     }
     media_type = media_types.get(ext, "application/octet-stream")
-    return FileResponse(full_path, media_type=media_type)
+    headers = {"Accept-Ranges": "bytes"} if ext in [".mp4", ".avi"] else None
+    return FileResponse(full_path, media_type=media_type, headers=headers)
 
 
 @api_router.get("/analyses")

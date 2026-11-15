@@ -423,6 +423,8 @@ async function loadAnalysisRun(uploadId) {
     showToast(`Failed to load analysis: ${err.message}`, 'error');
   }
 }
+window.loadAnalysisRun = loadAnalysisRun;
+window.renderAnalysisResults = renderAnalysisResults;
 
 function renderAnalysisResults(data) {
   const container = document.getElementById('analysis-results-workspace');
@@ -482,6 +484,15 @@ function renderAnalysisResults(data) {
       <div class="video-workspace" style="margin-top: 1.5rem;">
         <div class="video-container">
           <div class="video-wrapper">
+            <div id="analysis-player-spinner" class="video-loading-overlay" style="position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; background: rgba(15, 23, 42, 0.75); z-index: 10; gap: 0.5rem; pointer-events: none;">
+              <div class="spinner" style="width: 32px; height: 32px; border: 3px solid rgba(6,182,212,0.2); border-top-color: var(--color-cyan); border-radius: 50%; animation: spin 0.8s linear infinite;"></div>
+              <span style="font-size: 0.8rem; color: var(--color-cyan); font-weight: 500;">Loading surveillance video...</span>
+            </div>
+            <div id="analysis-player-error" style="position: absolute; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center; background: rgba(15, 23, 42, 0.92); z-index: 12; padding: 1.5rem; text-align: center; gap: 0.75rem;">
+              <span style="font-size: 1.85rem;">⚠️</span>
+              <div style="font-weight: 600; font-size: 0.95rem; color: var(--color-amber);" id="analysis-player-error-msg">Surveillance Video Unavailable</div>
+              <div style="font-size: 0.8rem; color: var(--text-muted); max-width: 420px;" id="analysis-player-error-detail">The requested video stream could not be loaded.</div>
+            </div>
             <video id="analysis-main-player" controls preload="metadata" playsinline></video>
           </div>
           <div class="video-bounds-banner" id="analysis-player-bounds">
@@ -715,30 +726,120 @@ function renderAnalysisResults(data) {
 function setupAnalysisPlayer(data) {
   const player = document.getElementById('analysis-main-player');
   const boundsText = document.getElementById('player-current-time-txt');
+  const spinner = document.getElementById('analysis-player-spinner');
+  const errOverlay = document.getElementById('analysis-player-error');
+  const errMsg = document.getElementById('analysis-player-error-msg');
+  const errDetail = document.getElementById('analysis-player-error-detail');
+
   if (!player) return;
 
-  // Determine video playback URL
-  if (data.video_name && data.video_name.startsWith('v00')) {
-    const vidId = data.video_name.split('.')[0];
-    player.src = `/api/videos/${vidId}/stream`;
+  // Determine video playback URL:
+  // 1. Explicit video_stream_url in summary if available
+  // 2. Canonical analyzed stream endpoint /api/analyze/${upload_id}/video
+  // 3. /api/videos/${video_id}/stream
+  // 4. /api/uploads/${filename}/stream
+  let streamUrl = '';
+  if (data.video_stream_url) {
+    streamUrl = data.video_stream_url;
+  } else if (data.upload_id) {
+    streamUrl = `/api/analyze/${encodeURIComponent(data.upload_id)}/video`;
+  } else if (data.video_id) {
+    streamUrl = `/api/videos/${encodeURIComponent(data.video_id)}/stream`;
   } else if (data.video_path) {
     const filename = data.video_path.split(/[\\/]/).pop();
-    player.src = `/api/uploads/${filename}/stream`;
+    streamUrl = `/api/uploads/${encodeURIComponent(filename)}/stream`;
+  } else if (data.video_name) {
+    streamUrl = `/api/uploads/${encodeURIComponent(data.video_name)}/stream`;
   }
 
-  player.addEventListener('timeupdate', () => {
-    if (boundsText) {
-      boundsText.textContent = `Current: ${player.currentTime.toFixed(1)}s`;
+  const hideSpinner = () => {
+    if (spinner) spinner.style.display = 'none';
+  };
+  const showSpinner = () => {
+    if (spinner) spinner.style.display = 'flex';
+  };
+
+  showSpinner();
+  if (errOverlay) errOverlay.style.display = 'none';
+
+  player.onloadedmetadata = () => {
+    console.log(`[VideoPlayer] Metadata loaded: duration=${player.duration}s, size=${player.videoWidth}x${player.videoHeight}`);
+    if (boundsText && player.duration) {
+      boundsText.textContent = `Current: ${player.currentTime.toFixed(1)}s / ${player.duration.toFixed(1)}s`;
     }
-  });
+    hideSpinner();
+  };
+
+  player.onloadeddata = () => {
+    console.log('[VideoPlayer] First video frame rendered successfully');
+    hideSpinner();
+  };
+
+  player.oncanplay = () => {
+    hideSpinner();
+  };
+
+  player.onwaiting = () => {
+    showSpinner();
+  };
+
+  player.onplaying = () => {
+    hideSpinner();
+  };
+
+  player.onerror = () => {
+    hideSpinner();
+    const err = player.error;
+    let detailMsg = 'Video source could not be loaded.';
+    if (err) {
+      if (err.code === 1) detailMsg = 'Playback aborted by client.';
+      else if (err.code === 2) detailMsg = 'Network transfer error while downloading stream.';
+      else if (err.code === 3) detailMsg = 'Video decoding failed or codec unsupported.';
+      else if (err.code === 4) detailMsg = 'Video file not found or inaccessible (HTTP 404).';
+    }
+    console.error('[VideoPlayer] Playback error:', err, streamUrl);
+    if (errOverlay) {
+      errOverlay.style.display = 'flex';
+      if (errMsg) errMsg.textContent = 'Surveillance Video Unavailable';
+      if (errDetail) errDetail.textContent = `${detailMsg} [${streamUrl}]`;
+    }
+  };
+
+  player.ontimeupdate = () => {
+    const current = player.currentTime || 0;
+    const total = player.duration || data.duration_sec || 0;
+    if (boundsText) {
+      boundsText.textContent = `Current: ${current.toFixed(1)}s / ${total.toFixed(1)}s`;
+    }
+
+    // Synchronize timeline block highlights
+    const track = document.getElementById('chronological-timeline-track');
+    if (track) {
+      const blocks = track.querySelectorAll('.timeline-segment-block');
+      blocks.forEach((b) => {
+        const s = parseFloat(b.getAttribute('data-start'));
+        const e = parseFloat(b.getAttribute('data-end'));
+        if (current >= s && current < e) {
+          b.classList.add('playing');
+        } else {
+          b.classList.remove('playing');
+        }
+      });
+    }
+  };
+
+  player.src = streamUrl;
+  player.load();
 }
 
 function seekAnalysisPlayer(sec) {
   const player = document.getElementById('analysis-main-player');
   if (player) {
     player.currentTime = sec;
-    player.play();
-    showToast(`Seeking video player to ${sec}s`, 'info', 1500);
+    player.play().catch((err) => {
+      console.log('[VideoPlayer] Autoplay prevented or playback interrupted:', err);
+    });
+    showToast(`Seeking video player to ${sec.toFixed(1)}s`, 'info', 1500);
   }
 }
 
