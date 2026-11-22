@@ -200,6 +200,8 @@ class AppState:
     test_segment_ids: np.ndarray
     test_predictions: np.ndarray
     test_distances: np.ndarray
+    motion_energy_df: Optional[pd.DataFrame] = None
+    pattern_summaries: Dict[int, Dict[str, Any]] = {}
     analyzer: Optional[AnalysisEngine] = None
     live_monitor: Optional[LiveMonitor] = None
 
@@ -318,6 +320,31 @@ def startup_event() -> None:
     except Exception as e:
         log.warning("Could not pre-load feature matrices: %s", e)
 
+    # Load motion energy and compute data-driven cluster pattern summaries
+    try:
+        from clustering.interpretability import compute_cluster_pattern_summaries
+        motion_path = DATA_DIR / "features" / "motion_energy.csv"
+        if motion_path.exists():
+            state.motion_energy_df = pd.read_csv(motion_path).set_index("segment_id")
+        else:
+            state.motion_energy_df = None
+
+        if hasattr(state, "test_predictions") and hasattr(state, "test_segment_ids"):
+            state.pattern_summaries = compute_cluster_pattern_summaries(
+                state.test_segment_ids,
+                state.test_predictions,
+                state.test_distances,
+                state.motion_energy_df,
+                state.segments_df,
+                state.cluster_profiles,
+            )
+            log.info("Computed data-driven pattern summaries for %d activity groups.", len(state.pattern_summaries))
+        else:
+            state.pattern_summaries = {}
+    except Exception as e:
+        log.warning("Could not compute cluster pattern summaries: %s", e)
+        state.pattern_summaries = {}
+
 # Trigger initialization immediately on import
 startup_event()
 
@@ -402,6 +429,8 @@ def get_groups():
         pct_val = float(row["pct_of_dataset"])
         is_broad = bool(pct_val > 25.0)
 
+        ps = (getattr(state, "pattern_summaries", {}) or {}).get(gid)
+
         results.append({
             "group_id": gid,
             "display_name": display_name,
@@ -410,6 +439,7 @@ def get_groups():
             "n_source_videos": int(row["n_source_videos"]),
             "is_broad_group": is_broad,
             "mean_distance": float(row["mean_distance"]),
+            "pattern_summary": ps,
             "review": rev or {
                 "action": "unreviewed",
                 "custom_name": None,
@@ -428,6 +458,23 @@ def get_groups():
             }
         })
     return {"total_groups": len(results), "groups": results}
+
+
+@api_router.get("/groups/{group_id}/pattern_summary")
+def get_group_pattern_summary(group_id: int):
+    """
+    Retrieve transparent, data-driven pattern summary and empirical statistics for an activity group.
+    """
+    if not (0 <= group_id <= 9):
+        raise HTTPException(status_code=400, detail="Invalid group identifier. Must be 0..9.")
+    summaries = getattr(state, "pattern_summaries", {}) or {}
+    ps = summaries.get(group_id)
+    if not ps:
+        raise HTTPException(status_code=404, detail=f"Pattern summary for group {group_id} not available.")
+    return {
+        "group_id": group_id,
+        "pattern_summary": ps,
+    }
 
 
 @api_router.get("/groups/{group_id}/subgroups")

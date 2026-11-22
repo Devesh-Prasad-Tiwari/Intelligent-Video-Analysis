@@ -17,6 +17,16 @@
 
 import { showToast } from '../app.js';
 
+function escapeHtml(str) {
+  if (str === null || str === undefined) return '';
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#039;');
+}
+
 let reviewState = {
   groups: [],
   selectedGroupId: null,
@@ -189,6 +199,60 @@ function renderGroupCards() {
       <span class="card-meta-item">📹 <strong>${g.n_source_videos}</strong> cams</span>
     `;
 
+    // Data-Driven Pattern Summary section on Group Card
+    const ps = g.pattern_summary || {};
+    const motionProfile = ps.motion_profile || {};
+    const varProfile = ps.variability_profile || {};
+    const cohesionProfile = ps.visual_consistency || {};
+    const rep = g.representative || {};
+
+    const motionClass = (motionProfile.classification || '').toLowerCase();
+    const motionSlug = motionClass.includes('above')
+      ? 'chip-above'
+      : motionClass.includes('below')
+      ? 'chip-below'
+      : 'chip-comparable';
+
+    const varClass = (varProfile.classification || '').toLowerCase();
+    const varSlug = varClass.includes('high')
+      ? 'chip-high'
+      : varClass.includes('low')
+      ? 'chip-low'
+      : 'chip-moderate';
+
+    const cohesionClass = (cohesionProfile.classification || '').toLowerCase();
+    const cohesionSlug = cohesionClass.includes('compact')
+      ? 'chip-compact'
+      : cohesionClass.includes('diffuse')
+      ? 'chip-diffuse'
+      : 'chip-moderate';
+
+    const patternSection = document.createElement('div');
+    patternSection.className = 'card-pattern-summary';
+    patternSection.innerHTML = `
+      <div class="pattern-summary-header">
+        <span class="pattern-summary-title">Pattern Summary</span>
+        ${motionProfile.ratio_to_baseline ? `<span class="pattern-ratio-tag mono">${(motionProfile.ratio_to_baseline * 100).toFixed(0)}% base</span>` : ''}
+      </div>
+      <p class="pattern-summary-desc">${escapeHtml(ps.summary_text || 'Empirical motion and visual characteristics for this cluster.')}</p>
+      <div class="pattern-chips-row">
+        <span class="pattern-chip ${motionSlug}" title="Motion Energy: ${motionProfile.median !== undefined && motionProfile.median !== null ? motionProfile.median : '--'} vs baseline ${motionProfile.baseline_median !== undefined && motionProfile.baseline_median !== null ? motionProfile.baseline_median : '--'}">
+          ⚡ ${escapeHtml(motionProfile.classification || 'Motion')}
+        </span>
+        <span class="pattern-chip ${varSlug}" title="Motion IQR: ${varProfile.iqr !== undefined && varProfile.iqr !== null ? varProfile.iqr : '--'}">
+          📊 ${escapeHtml(varProfile.classification || 'Variability')}
+        </span>
+        <span class="pattern-chip ${cohesionSlug}" title="Centroid Distance: ${cohesionProfile.mean_distance !== undefined && cohesionProfile.mean_distance !== null ? cohesionProfile.mean_distance : '--'}">
+          🎯 ${escapeHtml(cohesionProfile.classification || 'Cohesion')}
+        </span>
+      </div>
+      <div class="pattern-rep-clip">
+        <span>🎬 Rep:</span>
+        <strong class="mono" style="color: var(--color-cyan);">${escapeHtml(rep.segment_id || 'N/A')}</strong>
+        <span class="mono" style="opacity: 0.75;">(${escapeHtml(rep.video_id || '')})</span>
+      </div>
+    `;
+
     const statusLine = document.createElement('div');
     statusLine.className = 'card-status-line';
 
@@ -207,6 +271,7 @@ function renderGroupCards() {
 
     card.appendChild(headerLine);
     card.appendChild(metaLine);
+    card.appendChild(patternSection);
     card.appendChild(statusLine);
 
     card.addEventListener('click', async () => {
@@ -231,6 +296,32 @@ async function renderDetailWorkspace() {
 
   const rep = group.representative || {};
   const rev = group.review || { action: 'unreviewed', custom_name: '', notes: '' };
+  const ps = group.pattern_summary || {};
+  const motion = ps.motion_profile || {};
+  const variability = ps.variability_profile || {};
+  const cohesion = ps.visual_consistency || {};
+  const camDist = ps.camera_distribution || {};
+
+  const motionClass = (motion.classification || '').toLowerCase();
+  const motionSlug = motionClass.includes('above')
+    ? 'pill-above'
+    : motionClass.includes('below')
+    ? 'pill-below'
+    : 'pill-comparable';
+
+  const varClass = (variability.classification || '').toLowerCase();
+  const varSlug = varClass.includes('high')
+    ? 'pill-high'
+    : varClass.includes('low')
+    ? 'pill-low'
+    : 'pill-moderate';
+
+  const cohesionClass = (cohesion.classification || '').toLowerCase();
+  const cohesionSlug = cohesionClass.includes('compact')
+    ? 'pill-compact'
+    : cohesionClass.includes('diffuse')
+    ? 'pill-diffuse'
+    : 'pill-moderate';
 
   container.innerHTML = `
     <div class="detail-card">
@@ -269,6 +360,107 @@ async function renderDetailWorkspace() {
           <div class="metric-label">Centroid Spread <span style="font-size: 0.72rem; opacity: 0.7;">ℹ️</span></div>
         </div>
       </div>
+
+      <!-- Comprehensive Data-Driven Pattern Interpretation & Statistical Breakdown Section -->
+      <section class="pattern-detail-section">
+        <div class="pattern-detail-card">
+          <div class="pattern-detail-header">
+            <div style="display: flex; align-items: center; gap: 0.5rem;">
+              <span style="font-size: 1.15rem;">🧠</span>
+              <h3 style="margin: 0; font-size: 0.95rem; font-weight: 700; color: var(--text-primary);">
+                Discovered Pattern Summary & Interpretation
+              </h3>
+            </div>
+            <span class="mono" style="font-size: 0.68rem; padding: 0.12rem 0.45rem; border-radius: var(--radius-sm); background: rgba(6, 182, 212, 0.15); color: var(--color-cyan); border: 1px solid rgba(6, 182, 212, 0.3);">
+              Unsupervised Optical Flow & CLIP Profile
+            </span>
+          </div>
+
+          <!-- Highlight narrative summary -->
+          <div class="pattern-narrative-box">
+            <div class="pattern-narrative-quote">“</div>
+            <div class="pattern-narrative-text">
+              ${escapeHtml(ps.summary_text || 'Statistical visual and motion characteristics for this group.')}
+            </div>
+          </div>
+
+          <!-- 4-Column Metric Decomposition Grid -->
+          <div class="pattern-stats-grid">
+            <!-- Box 1: Motion Intensity -->
+            <div class="pattern-stat-box">
+              <div class="pattern-stat-top">
+                <span class="pattern-stat-label">Motion Intensity</span>
+                <span class="pattern-pill ${motionSlug}">${escapeHtml(motion.classification || 'N/A')}</span>
+              </div>
+              <div class="pattern-stat-value mono">
+                ${motion.median !== undefined && motion.median !== null ? motion.median.toFixed(2) : '--'}
+                <span class="pattern-stat-sub">vs ${motion.baseline_median !== undefined && motion.baseline_median !== null ? motion.baseline_median.toFixed(2) : '--'} base</span>
+              </div>
+              <div class="pattern-stat-footer">
+                <span>Mean: ${motion.mean !== undefined && motion.mean !== null ? motion.mean.toFixed(2) : '--'}</span>
+                <span>Std: ±${motion.std !== undefined && motion.std !== null ? motion.std.toFixed(2) : '--'}</span>
+              </div>
+            </div>
+
+            <!-- Box 2: Pattern Variability -->
+            <div class="pattern-stat-box">
+              <div class="pattern-stat-top">
+                <span class="pattern-stat-label">Activity Variability</span>
+                <span class="pattern-pill ${varSlug}">${escapeHtml(variability.classification || 'N/A')}</span>
+              </div>
+              <div class="pattern-stat-value mono">
+                IQR: ${variability.iqr !== undefined && variability.iqr !== null ? variability.iqr.toFixed(2) : '--'}
+                <span class="pattern-stat-sub">spread</span>
+              </div>
+              <div class="pattern-stat-footer">
+                <span>Q25: ${variability.q25 !== undefined && variability.q25 !== null ? variability.q25.toFixed(2) : '--'}</span>
+                <span>Q75: ${variability.q75 !== undefined && variability.q75 !== null ? variability.q75.toFixed(2) : '--'}</span>
+              </div>
+            </div>
+
+            <!-- Box 3: Visual Cohesion -->
+            <div class="pattern-stat-box">
+              <div class="pattern-stat-top">
+                <span class="pattern-stat-label">Visual Cohesion</span>
+                <span class="pattern-pill ${cohesionSlug}">${escapeHtml(cohesion.classification || 'N/A')}</span>
+              </div>
+              <div class="pattern-stat-value mono">
+                ${cohesion.mean_distance !== undefined && cohesion.mean_distance !== null ? cohesion.mean_distance.toFixed(2) : '--'}
+                <span class="pattern-stat-sub">avg dist</span>
+              </div>
+              <div class="pattern-stat-footer">
+                <span>Base: ${cohesion.baseline_mean_distance !== undefined && cohesion.baseline_mean_distance !== null ? cohesion.baseline_mean_distance.toFixed(2) : '21.52'}</span>
+                <span>Std: ±${cohesion.std_distance !== undefined && cohesion.std_distance !== null ? cohesion.std_distance.toFixed(2) : '--'}</span>
+              </div>
+            </div>
+
+            <!-- Box 4: Viewpoint Footprint -->
+            <div class="pattern-stat-box">
+              <div class="pattern-stat-top">
+                <span class="pattern-stat-label">Spatial Footprint</span>
+                <span class="pattern-pill info">${group.n_source_videos} Cameras</span>
+              </div>
+              <div class="pattern-stat-value mono">
+                ${group.size} Clips
+                <span class="pattern-stat-sub">(${group.pct_of_dataset.toFixed(1)}%)</span>
+              </div>
+              <div class="pattern-stat-footer">
+                <span>8.0s per clip (240f)</span>
+                <span>Unsupervised</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Scientific Methodology Note -->
+          <div class="pattern-disclaimer-bar">
+            <span>🛡️</span>
+            <div>
+              <strong>Scientific & Operational Context:</strong> ${escapeHtml(ps.derivation_method || 'Empirical comparison against held-out test split baselines.')}
+              <span style="opacity: 0.85;">${escapeHtml(ps.scientific_disclaimer || 'Unsupervised cluster summaries describe empirical statistical distributions and do not infer operational incident types or threat levels.')}</span>
+            </div>
+          </div>
+        </div>
+      </section>
 
       <!-- Main Workspace: Video Player & Review Form -->
       <div class="video-workspace">
