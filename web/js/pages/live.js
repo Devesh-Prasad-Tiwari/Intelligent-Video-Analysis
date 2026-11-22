@@ -50,6 +50,13 @@ let liveState = {
   roiSensitivity: 1.0,
   roiConfiguredList: [],
   roiPollerTimer: null,
+  activeAnomalyEvents: [],
+  allRecentAnomalyEvents: [],
+  notifiedEventIds: new Set(),
+  hasInitializedAlerts: false,
+  soundEnabled: typeof localStorage !== 'undefined' ? localStorage.getItem('surveillance_alert_sound') !== 'false' : true,
+  eventsDrawerOpen: false,
+  eventsFilter: 'ALL',
 };
 
 export async function renderLivePage(container) {
@@ -96,6 +103,17 @@ export async function renderLivePage(container) {
         <button id="btn-open-register-modal" class="btn-primary" title="Register Surveillance Camera">
           <span>➕</span>
           <span>Add Camera</span>
+        </button>
+        <button id="btn-active-alerts-counter" class="filter-btn btn-alert-counter" title="View Active Anomaly Events" style="display: inline-flex; align-items: center; gap: 0.35rem;">
+          <span>⚠</span>
+          <span id="lbl-active-alerts-count">0 ACTIVE</span>
+        </button>
+        <button id="btn-toggle-events-panel" class="filter-btn" title="Open Activity Events Panel" style="display: inline-flex; align-items: center; gap: 0.35rem;">
+          <span>🛡️</span>
+          <span>Events</span>
+        </button>
+        <button id="btn-sound-toggle" class="filter-btn" title="Toggle Alert Sound" style="padding: 0.35rem 0.6rem;">
+          <span id="lbl-sound-icon">${liveState.soundEnabled ? '🔊' : '🔇'}</span>
         </button>
         <button id="btn-grid-fullscreen" class="filter-btn" title="Toggle Grid Fullscreen">
           <span>⛶</span>
@@ -1200,6 +1218,44 @@ export async function renderLivePage(container) {
       </div> <!-- .advanced-drawer-content -->
     </details> <!-- #advanced-operator-drawer -->
 
+    <!-- Real-time Anomaly Notification Popup Container (Floating top-right) -->
+    <div id="anomaly-alert-popup-container" class="anomaly-popup-container" aria-live="assertive"></div>
+
+    <!-- Collapsible Activity Events Drawer Panel -->
+    <div id="activity-events-drawer" class="activity-events-drawer" style="display: none;">
+      <div class="events-drawer-backdrop" id="btn-close-events-drawer-backdrop"></div>
+      <div class="events-drawer-card">
+        <div class="events-drawer-header">
+          <div style="display: flex; align-items: center; gap: 0.5rem;">
+            <span style="font-size: 1.15rem;">🛡️</span>
+            <div>
+              <h3 style="margin: 0; font-size: 0.95rem; font-weight: 700; color: var(--text-primary);">Activity Events</h3>
+              <span style="font-size: 0.7rem; color: var(--text-muted);">Real-time statistical anomaly log</span>
+            </div>
+            <span class="mono" id="events-drawer-count-badge" style="font-size: 0.68rem; padding: 0.1rem 0.45rem; border-radius: var(--radius-sm); background: rgba(249, 115, 22, 0.15); color: #f97316; border: 1px solid rgba(249, 115, 22, 0.3); margin-left: 0.5rem;">
+              0 Active
+            </span>
+          </div>
+          <button class="toast-close" id="btn-close-events-drawer" aria-label="Close event panel">&times;</button>
+        </div>
+
+        <!-- Filter Pills -->
+        <div class="events-drawer-filters" id="events-drawer-filters">
+          <button class="filter-pill active" data-filter="ALL">All</button>
+          <button class="filter-pill" data-filter="ACTIVE">● Active</button>
+          <button class="filter-pill" data-filter="RECOVERED">✓ Recovered</button>
+          <button class="filter-pill" data-filter="ACKNOWLEDGED">✓ Acknowledged</button>
+        </div>
+
+        <!-- Events List Container -->
+        <div class="events-drawer-list" id="events-drawer-list-container">
+          <div style="padding: 2rem 1rem; text-align: center; color: var(--text-muted); font-size: 0.8rem;">
+            🛡️ Loading activity events...
+          </div>
+        </div>
+      </div>
+    </div>
+
     <!-- Camera Registration / Edit Modal -->
     <div id="camera-modal" class="modal-backdrop" style="display: none;">
       <div class="modal-card">
@@ -1831,6 +1887,29 @@ function setupLivePageEvents(container) {
     gridFsBtn.addEventListener('click', toggleGridFullscreen);
   }
 
+  // Real-time Anomaly Alert Controls
+  const alertCounterBtn = container.querySelector('#btn-active-alerts-counter');
+  const eventsPanelBtn = container.querySelector('#btn-toggle-events-panel');
+  const soundToggleBtn = container.querySelector('#btn-sound-toggle');
+  const closeDrawerBtn = container.querySelector('#btn-close-events-drawer');
+  const closeDrawerBackdrop = container.querySelector('#btn-close-events-drawer-backdrop');
+
+  if (alertCounterBtn) alertCounterBtn.addEventListener('click', toggleEventsDrawer);
+  if (eventsPanelBtn) eventsPanelBtn.addEventListener('click', toggleEventsDrawer);
+  if (soundToggleBtn) soundToggleBtn.addEventListener('click', toggleSoundAlert);
+  if (closeDrawerBtn) closeDrawerBtn.addEventListener('click', closeEventsDrawer);
+  if (closeDrawerBackdrop) closeDrawerBackdrop.addEventListener('click', closeEventsDrawer);
+
+  const drawerFilterPills = container.querySelectorAll('#events-drawer-filters .filter-pill');
+  drawerFilterPills.forEach((pill) => {
+    pill.addEventListener('click', () => {
+      drawerFilterPills.forEach((p) => p.classList.remove('active'));
+      pill.classList.add('active');
+      liveState.eventsFilter = pill.getAttribute('data-filter') || 'ALL';
+      renderEventsDrawerList();
+    });
+  });
+
   // Layout switcher buttons
   const layoutButtons = container.querySelectorAll('#layout-switchers .layout-btn');
   layoutButtons.forEach((btn) => {
@@ -2323,6 +2402,7 @@ function handleGlobalKeyDown(e) {
     closeTopologyModal();
     closeRoiModal();
     closeInspectModal();
+    closeEventsDrawer();
   }
 }
 
@@ -2332,6 +2412,10 @@ function setGridLayout(layoutClass) {
   const label = document.getElementById('grid-layout-label');
   if (grid) {
     grid.className = `camera-grid ${layoutClass}`;
+    grid.querySelectorAll('.camera-card').forEach((c) => {
+      c.classList.remove('active-focus');
+      c.style.display = '';
+    });
   }
   if (label) {
     const names = {
@@ -2414,6 +2498,12 @@ export function cleanupLivePage() {
     clearInterval(liveState.analyticsPollTimer);
     liveState.analyticsPollTimer = null;
   }
+  if (liveState.roiPollerTimer) {
+    clearInterval(liveState.roiPollerTimer);
+    liveState.roiPollerTimer = null;
+  }
+  liveState.hasInitializedAlerts = false;
+  liveState.notifiedEventIds.clear();
 }
 
 function updateDemoTelemetryStrip() {
@@ -2491,7 +2581,23 @@ function updateCamerasGrid(container, cameras, previousCameras) {
       const isError = cam.status === 'error' || cam.playback_state === 'ERROR';
       const isPaused = Boolean(cam.is_paused) || cam.playback_state === 'PAUSED';
 
-      card.className = `camera-card ${isOnline ? 'online' : isError ? 'error' : ''}`;
+      const activeEvt = (liveState.activeAnomalyEvents || []).find((e) => e.camera_id === cam.camera_id);
+      const hasActiveAnomaly = Boolean(activeEvt);
+
+      card.className = `camera-card ${isOnline ? 'online' : isError ? 'error' : ''} ${hasActiveAnomaly ? 'has-active-anomaly' : ''}`;
+
+      // Update Camera Anomaly Indicator Badge
+      const anomBadge = card.querySelector(`#camera-anomaly-badge-${cam.camera_id}`);
+      if (anomBadge) {
+        if (hasActiveAnomaly) {
+          const zVal = Number(activeEvt.peak_z_score !== undefined ? activeEvt.peak_z_score : (activeEvt.z_score || 0));
+          const zSign = zVal > 0 ? '+' : '';
+          anomBadge.textContent = `⚠ ACTIVE DEV (Z: ${zSign}${zVal.toFixed(1)})`;
+          anomBadge.style.display = 'inline-flex';
+        } else {
+          anomBadge.style.display = 'none';
+        }
+      }
 
       // Update Live Indicator
       const liveBadge = card.querySelector('.live-indicator');
@@ -2622,8 +2728,15 @@ function renderCameraCardHtml(cam) {
   const fpsText = cam.fps !== undefined ? `${cam.fps} fps` : '-- fps';
   const resText = cam.resolution || '--';
 
+  const activeEvt = (liveState.activeAnomalyEvents || []).find((e) => e.camera_id === cam.camera_id);
+  const hasActiveAnomaly = Boolean(activeEvt);
+  const anomalyBadgeStyle = hasActiveAnomaly ? 'display: inline-flex;' : 'display: none;';
+  const zVal = activeEvt ? Number(activeEvt.peak_z_score !== undefined ? activeEvt.peak_z_score : (activeEvt.z_score || 0)) : 0;
+  const zSign = zVal > 0 ? '+' : '';
+  const anomalyBadgeText = activeEvt ? `⚠ ACTIVE DEV (Z: ${zSign}${zVal.toFixed(1)})` : '⚠ ACTIVE DEV';
+
   return `
-    <div class="camera-card ${isOnline ? 'online' : isError ? 'error' : ''}" data-camera-id="${cam.camera_id}">
+    <div class="camera-card ${isOnline ? 'online' : isError ? 'error' : ''} ${hasActiveAnomaly ? 'has-active-anomaly' : ''}" data-camera-id="${cam.camera_id}">
       <!-- 1. TOP HEADER (SURVEILLANCE HUD) -->
       <div class="camera-card-header">
         <div class="camera-card-header-main">
@@ -2635,6 +2748,7 @@ function renderCameraCardHtml(cam) {
             <span class="camera-name" title="${escapeHtml(cam.camera_name)}">${escapeHtml(cam.camera_name)}</span>
             <span class="mono camera-id-pill">${escapeHtml(cam.camera_id)}</span>
             <span class="mono roi-badge" id="roi-badge-${cam.camera_id}" style="font-size: 0.62rem; padding: 0.1rem 0.35rem; border-radius: 3px; background: rgba(16, 185, 129, 0.15); color: #10b981; border: 1px solid rgba(16, 185, 129, 0.3); display: none;">ROI: 0</span>
+            <span class="mono camera-anomaly-badge" id="camera-anomaly-badge-${cam.camera_id}" style="${anomalyBadgeStyle}" title="Active Motion Deviation">${anomalyBadgeText}</span>
           </div>
           <div class="camera-card-actions">
             <span class="camera-telemetry-tag mono">
@@ -3649,6 +3763,9 @@ async function loadAnalyticsData() {
 
     // Load Anomaly Events List (Stage 12.3.3)
     await loadAnomalyEvents();
+
+    // Poll Real-Time Anomaly Alerts & Notifications (Feature Integration)
+    await pollRealtimeAnomalyEvents();
 
     // Load Multi-Camera Correlation & Activity Sequences (Stage 12.3.4)
     await loadCorrelationData();
@@ -6295,4 +6412,478 @@ async function loadPerformanceDiagnostics() {
   } catch (err) {
     console.debug('Performance diagnostics poll note:', err);
   }
+}
+
+/* ==========================================================================
+   Real-Time Anomaly Alerts, Audio Chime & Events Drawer (Feature Integration)
+   ========================================================================== */
+
+async function pollRealtimeAnomalyEvents() {
+  try {
+    const [camRes, roiRes] = await Promise.allSettled([
+      fetch('/api/live/analytics/anomalies?limit=50'),
+      fetch('/api/live/analytics/roi-anomalies/events?limit=50'),
+    ]);
+
+    let camEvents = [];
+    if (camRes.status === 'fulfilled' && camRes.value.ok) {
+      const data = await camRes.value.json();
+      camEvents = (data.events || []).map((e) => {
+        const camObj = liveState.cameras.find((c) => c.camera_id === e.camera_id);
+        const z = e.max_anomaly_score !== undefined ? e.max_anomaly_score : (e.robust_z_score !== undefined ? e.robust_z_score : (e.peak_z_score !== undefined ? e.peak_z_score : (e.z_score || 0)));
+        const nrg = e.current_motion_energy !== undefined ? e.current_motion_energy : (e.peak_energy !== undefined ? e.peak_energy : (e.peak_motion_energy !== undefined ? e.peak_motion_energy : (e.motion_energy || 0)));
+        return {
+          id: e.event_id,
+          camera_id: e.camera_id,
+          camera_name: e.camera_name || (camObj ? camObj.camera_name : e.camera_id),
+          region: 'Camera-Level',
+          level: e.anomaly_classification || e.anomaly_level || 'MODERATE_DEVIATION',
+          z_score: z,
+          energy: nrg,
+          status: e.event_status || e.status || 'ACTIVE',
+          start_time: e.start_timestamp || e.start_time || new Date().toISOString(),
+          is_roi: false,
+        };
+      });
+    }
+
+    let roiEvents = [];
+    if (roiRes.status === 'fulfilled' && roiRes.value.ok) {
+      const data = await roiRes.value.json();
+      roiEvents = (data.events || []).map((e) => {
+        const camObj = liveState.cameras.find((c) => c.camera_id === e.camera_id);
+        const z = e.robust_z_score !== undefined ? e.robust_z_score : (e.max_anomaly_score !== undefined ? e.max_anomaly_score : (e.peak_z_score !== undefined ? e.peak_z_score : (e.z_score || 0)));
+        const nrg = e.peak_energy !== undefined ? e.peak_energy : (e.current_motion_energy !== undefined ? e.current_motion_energy : (e.peak_motion_energy !== undefined ? e.peak_motion_energy : (e.motion_energy || 0)));
+        return {
+          id: e.event_id,
+          camera_id: e.camera_id,
+          camera_name: (camObj ? camObj.camera_name : null) || e.camera_name || e.camera_id,
+          region: e.roi_name || e.roi_id || 'Monitored ROI',
+          level: e.anomaly_classification || e.anomaly_level || 'HIGH_DEVIATION',
+          z_score: z,
+          energy: nrg,
+          status: e.status || e.event_status || 'ACTIVE',
+          start_time: e.start_time || e.start_timestamp || new Date().toISOString(),
+          is_roi: true,
+        };
+      });
+    }
+
+    // Combine and sort by start_time descending
+    const combined = [...camEvents, ...roiEvents].sort((a, b) => {
+      return (b.start_time || '').localeCompare(a.start_time || '');
+    });
+
+    liveState.allRecentAnomalyEvents = combined;
+    const activeEvents = combined.filter((e) => e.status === 'ACTIVE');
+    liveState.activeAnomalyEvents = activeEvents;
+
+    // Duplicate Prevention & Initial Load Seeding
+    if (!liveState.hasInitializedAlerts) {
+      // First poll after load: record existing active events so we don't spam popups
+      activeEvents.forEach((e) => liveState.notifiedEventIds.add(e.id));
+      liveState.hasInitializedAlerts = true;
+    } else {
+      // Subsequent polls: notify only newly emerged active events
+      activeEvents.forEach((e) => {
+        if (!liveState.notifiedEventIds.has(e.id)) {
+          liveState.notifiedEventIds.add(e.id);
+          displayAnomalyNotificationPopup(e);
+          playAlertChime();
+        }
+      });
+    }
+
+    // Update Toolbar Active Alerts Counter
+    updateToolbarAlertCounter(activeEvents.length);
+
+    // Update Camera Grid Tile Indicators
+    updateCameraTileAlertIndicators(activeEvents);
+
+    // Refresh Events Drawer if open
+    if (liveState.eventsDrawerOpen) {
+      renderEventsDrawerList();
+    }
+  } catch (err) {
+    console.debug('Error polling real-time anomaly alerts:', err);
+  }
+}
+
+function updateToolbarAlertCounter(count) {
+  const btn = document.getElementById('btn-active-alerts-counter');
+  const lbl = document.getElementById('lbl-active-alerts-count');
+  const drawerBadge = document.getElementById('events-drawer-count-badge');
+  if (!btn || !lbl) return;
+
+  if (count > 0) {
+    btn.classList.add('has-active');
+    btn.title = `${count} active anomaly events detected`;
+    lbl.textContent = `${count} ACTIVE`;
+  } else {
+    btn.classList.remove('has-active');
+    btn.title = '0 active anomaly events';
+    lbl.textContent = '0 ACTIVE';
+  }
+
+  if (drawerBadge) {
+    drawerBadge.textContent = `${count} Active`;
+    if (count > 0) {
+      drawerBadge.style.background = 'rgba(249, 115, 22, 0.2)';
+      drawerBadge.style.color = '#f97316';
+      drawerBadge.style.borderColor = 'rgba(249, 115, 22, 0.4)';
+    } else {
+      drawerBadge.style.background = 'rgba(16, 185, 129, 0.15)';
+      drawerBadge.style.color = '#10b981';
+      drawerBadge.style.borderColor = 'rgba(16, 185, 129, 0.3)';
+    }
+  }
+}
+
+function updateCameraTileAlertIndicators(activeEvents) {
+  const container = document.getElementById('cameras-grid-container');
+  if (!container) return;
+
+  const cards = container.querySelectorAll('.camera-card');
+  cards.forEach((card) => {
+    const camId = card.getAttribute('data-camera-id');
+    const anomBadge = card.querySelector(`#camera-anomaly-badge-${camId}`);
+    const activeEvt = (activeEvents || []).find((e) => e.camera_id === camId);
+
+    if (activeEvt) {
+      card.classList.add('has-active-anomaly');
+      if (anomBadge) {
+        const zVal = Number(activeEvt.peak_z_score !== undefined ? activeEvt.peak_z_score : (activeEvt.z_score || 0));
+        const zSign = zVal > 0 ? '+' : '';
+        anomBadge.textContent = `⚠ ACTIVE DEV (Z: ${zSign}${zVal.toFixed(1)})`;
+        anomBadge.style.display = 'inline-flex';
+      }
+    } else {
+      card.classList.remove('has-active-anomaly');
+      if (anomBadge) {
+        anomBadge.style.display = 'none';
+      }
+    }
+  });
+}
+
+function displayAnomalyNotificationPopup(event) {
+  const popupContainer = document.getElementById('anomaly-alert-popup-container');
+  if (!popupContainer) return;
+
+  // Enforce max 3 toasts: remove oldest if limit reached
+  const existingToasts = popupContainer.querySelectorAll('.anomaly-alert-toast');
+  if (existingToasts.length >= 3) {
+    existingToasts[0].remove();
+  }
+
+  const toast = document.createElement('div');
+  toast.className = 'anomaly-alert-toast';
+  toast.setAttribute('data-event-id', event.id);
+  toast.setAttribute('data-camera-id', event.camera_id);
+
+  const zVal = Number(event.peak_z_score !== undefined ? event.peak_z_score : (event.z_score || 0));
+  const zSign = zVal > 0 ? '+' : '';
+  const timeStr = event.start_time ? event.start_time.substring(11, 19) : new Date().toLocaleTimeString();
+  const lvlClass = (event.level || 'MODERATE').toLowerCase().replace('_deviation', '');
+
+  toast.innerHTML = `
+    <div class="anomaly-toast-header">
+      <div class="anomaly-toast-title">
+        <span class="anomaly-toast-icon">⚠️</span>
+        <span class="anomaly-toast-cam">${escapeHtml(event.camera_id)}: ${escapeHtml(event.camera_name || event.camera_id)}</span>
+      </div>
+      <button class="anomaly-toast-close" title="Dismiss alert" aria-label="Dismiss alert">&times;</button>
+    </div>
+    <div class="anomaly-toast-body">
+      <div class="anomaly-toast-meta">
+        <span class="anomaly-toast-region">📍 ${escapeHtml(event.region || 'Camera-Level')}</span>
+        <span class="anomaly-badge-pill ${lvlClass}">${escapeHtml(event.level || 'DEVIATION')}</span>
+        <span class="mono anomaly-toast-z">Z: ${zSign}${zVal.toFixed(1)}</span>
+      </div>
+      <div class="anomaly-toast-time">${timeStr} &bull; <span style="color: #f97316; font-weight: 700;">● ACTIVE</span></div>
+    </div>
+    <div class="anomaly-toast-actions">
+      <button class="btn-toast-view" data-camera-id="${escapeHtml(event.camera_id)}">🎯 View Camera</button>
+      <button class="btn-toast-ack" data-event-id="${escapeHtml(event.id)}" data-is-roi="${event.is_roi ? 'true' : 'false'}">✓ Acknowledge</button>
+    </div>
+  `;
+
+  const closeBtn = toast.querySelector('.anomaly-toast-close');
+  if (closeBtn) {
+    closeBtn.addEventListener('click', () => dismissAnomalyToast(event.id));
+  }
+
+  const viewBtn = toast.querySelector('.btn-toast-view');
+  if (viewBtn) {
+    viewBtn.addEventListener('click', () => {
+      focusCameraTile(event.camera_id);
+    });
+  }
+
+  const ackBtn = toast.querySelector('.btn-toast-ack');
+  if (ackBtn) {
+    ackBtn.addEventListener('click', async () => {
+      await handleAcknowledgeUnifiedEvent(event.id, event.is_roi);
+      dismissAnomalyToast(event.id);
+    });
+  }
+
+  popupContainer.appendChild(toast);
+
+  // Auto-dismiss after 8 seconds
+  setTimeout(() => {
+    dismissAnomalyToast(event.id);
+  }, 8000);
+}
+
+function dismissAnomalyToast(eventId) {
+  const popupContainer = document.getElementById('anomaly-alert-popup-container');
+  if (!popupContainer) return;
+  const toast = popupContainer.querySelector(`.anomaly-alert-toast[data-event-id="${eventId}"]`);
+  if (!toast) return;
+  toast.classList.add('dismissing');
+  setTimeout(() => {
+    if (toast.parentElement) toast.remove();
+  }, 250);
+}
+
+function focusCameraTile(cameraId) {
+  const container = document.getElementById('cameras-grid-container');
+  if (!container) return;
+
+  const card = container.querySelector(`.camera-card[data-camera-id="${cameraId}"]`);
+  if (!card) return;
+
+  // In 1-Cam mode, make this card the active focus card
+  if (liveState.gridLayout === 'grid-1') {
+    container.querySelectorAll('.camera-card').forEach((c) => {
+      c.classList.remove('active-focus');
+      c.style.display = 'none';
+    });
+    card.classList.add('active-focus');
+    card.style.display = 'flex';
+  }
+
+  // Smooth scroll
+  card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+
+  // Apply pulse animation highlight
+  card.classList.remove('camera-card-target-highlight');
+  void card.offsetWidth; // Force reflow
+  card.classList.add('camera-card-target-highlight');
+
+  setTimeout(() => {
+    card.classList.remove('camera-card-target-highlight');
+  }, 4000);
+}
+
+async function handleAcknowledgeUnifiedEvent(eventId, isRoi) {
+  try {
+    const url = isRoi
+      ? `/api/live/analytics/roi-anomalies/events/${encodeURIComponent(eventId)}/acknowledge`
+      : `/api/live/analytics/anomalies/${encodeURIComponent(eventId)}/acknowledge`;
+
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ acknowledged_by: 'Operator' }),
+    });
+
+    if (res.ok) {
+      showToast(`Event ${eventId} acknowledged`, 'success', 2000);
+
+      const evt = liveState.allRecentAnomalyEvents.find((e) => e.id === eventId);
+      if (evt) {
+        evt.status = 'ACKNOWLEDGED';
+      }
+      liveState.activeAnomalyEvents = liveState.activeAnomalyEvents.filter((e) => e.id !== eventId);
+
+      updateToolbarAlertCounter(liveState.activeAnomalyEvents.length);
+      updateCameraTileAlertIndicators(liveState.activeAnomalyEvents);
+
+      if (liveState.eventsDrawerOpen) {
+        renderEventsDrawerList();
+      }
+
+      dismissAnomalyToast(eventId);
+    } else {
+      showToast('Failed to acknowledge event', 'warning');
+    }
+  } catch (err) {
+    showToast(`Error acknowledging event: ${err.message}`, 'warning');
+  }
+}
+
+function openEventsDrawer() {
+  const drawer = document.getElementById('activity-events-drawer');
+  if (!drawer) return;
+  drawer.style.display = 'flex';
+  requestAnimationFrame(() => {
+    drawer.classList.add('open');
+  });
+  liveState.eventsDrawerOpen = true;
+  renderEventsDrawerList();
+}
+
+function closeEventsDrawer() {
+  const drawer = document.getElementById('activity-events-drawer');
+  if (!drawer) return;
+  drawer.classList.remove('open');
+  liveState.eventsDrawerOpen = false;
+  setTimeout(() => {
+    if (!liveState.eventsDrawerOpen) {
+      drawer.style.display = 'none';
+    }
+  }, 250);
+}
+
+function toggleEventsDrawer() {
+  if (liveState.eventsDrawerOpen) {
+    closeEventsDrawer();
+  } else {
+    openEventsDrawer();
+  }
+}
+
+function renderEventsDrawerList() {
+  const container = document.getElementById('events-drawer-list-container');
+  if (!container) return;
+
+  let events = liveState.allRecentAnomalyEvents || [];
+  const filter = liveState.eventsFilter || 'ALL';
+
+  if (filter === 'ACTIVE') {
+    events = events.filter((e) => e.status === 'ACTIVE');
+  } else if (filter === 'RECOVERED') {
+    events = events.filter((e) => e.status === 'RECOVERED');
+  } else if (filter === 'ACKNOWLEDGED') {
+    events = events.filter((e) => e.status === 'ACKNOWLEDGED');
+  }
+
+  if (events.length === 0) {
+    container.innerHTML = `
+      <div style="padding: 2.5rem 1rem; text-align: center; color: var(--text-muted); font-size: 0.82rem; border: 1px dashed var(--border-subtle); border-radius: var(--radius-sm); margin: 0.5rem 0;">
+        🛡️ No ${filter !== 'ALL' ? filter.toLowerCase() : ''} anomaly events recorded.
+      </div>
+    `;
+    return;
+  }
+
+  const statusBadges = {
+    ACTIVE: '<span class="event-status-pill event-active">● ACTIVE</span>',
+    RECOVERED: '<span class="event-status-pill event-recovered">✓ RECOVERED</span>',
+    ACKNOWLEDGED: '<span class="event-status-pill event-acknowledged">✓ ACKNOWLEDGED</span>',
+  };
+
+  const levelBadges = {
+    LOW_DEVIATION: '<span class="anomaly-pill anomaly-low">LOW DEV</span>',
+    MODERATE_DEVIATION: '<span class="anomaly-pill anomaly-moderate">MOD DEV</span>',
+    HIGH_DEVIATION: '<span class="anomaly-pill anomaly-high">HIGH DEV</span>',
+  };
+
+  container.innerHTML = events
+    .map((ev) => {
+      const timeStr = ev.start_time ? ev.start_time.substring(11, 19) : '--:--:--';
+      const stPill = statusBadges[ev.status] || `<span class="event-status-pill">${escapeHtml(ev.status)}</span>`;
+      const lvlPill = levelBadges[ev.level] || `<span class="anomaly-pill anomaly-moderate">${escapeHtml(ev.level)}</span>`;
+      const zVal = Number(ev.peak_z_score !== undefined ? ev.peak_z_score : (ev.z_score || 0));
+      const zSign = zVal > 0 ? '+' : '';
+      const isAck = ev.status === 'ACKNOWLEDGED';
+
+      return `
+        <div class="drawer-event-item status-${ev.status.toLowerCase()}" data-event-id="${escapeHtml(ev.id)}">
+          <div class="drawer-event-top">
+            <div class="drawer-event-title">
+              <span class="drawer-event-cam">${escapeHtml(ev.camera_id)}: ${escapeHtml(ev.camera_name || ev.camera_id)}</span>
+              <span class="drawer-event-region">📍 ${escapeHtml(ev.region || 'Camera-Level')}</span>
+            </div>
+            <div style="display: flex; align-items: center; gap: 0.35rem;">
+              ${lvlPill}
+              ${stPill}
+            </div>
+          </div>
+          <div class="drawer-event-details mono">
+            <span>Z-Score: <strong style="color: #f59e0b;">${zSign}${zVal.toFixed(1)}</strong></span>
+            <span>Energy: ${(Number(ev.energy || 0)).toFixed(1)}</span>
+            <span style="color: var(--text-muted);">${timeStr}</span>
+          </div>
+          <div class="drawer-event-actions">
+            <button class="filter-btn btn-drawer-view" data-camera-id="${escapeHtml(ev.camera_id)}" style="padding: 0.2rem 0.55rem; font-size: 0.72rem;">
+              🎯 View Camera
+            </button>
+            ${
+              !isAck
+                ? `<button class="filter-btn btn-drawer-ack" data-event-id="${escapeHtml(ev.id)}" data-is-roi="${ev.is_roi ? 'true' : 'false'}" style="padding: 0.2rem 0.55rem; font-size: 0.72rem; color: #10b981; border-color: rgba(16, 185, 129, 0.4);">
+                    ✓ Acknowledge
+                  </button>`
+                : ''
+            }
+          </div>
+        </div>
+      `;
+    })
+    .join('');
+
+  container.querySelectorAll('.btn-drawer-view').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const camId = btn.getAttribute('data-camera-id');
+      if (camId) focusCameraTile(camId);
+    });
+  });
+
+  container.querySelectorAll('.btn-drawer-ack').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const id = btn.getAttribute('data-event-id');
+      const isRoi = btn.getAttribute('data-is-roi') === 'true';
+      if (id) await handleAcknowledgeUnifiedEvent(id, isRoi);
+    });
+  });
+}
+
+function playAlertChime() {
+  if (!liveState.soundEnabled) return;
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    if (ctx.state === 'suspended') {
+      ctx.resume().catch(() => {});
+    }
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(587.33, ctx.currentTime); // D5
+    osc.frequency.exponentialRampToValueAtTime(880, ctx.currentTime + 0.15); // A5
+    gain.gain.setValueAtTime(0.08, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.35);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(ctx.currentTime);
+    osc.stop(ctx.currentTime + 0.35);
+  } catch (_) {}
+}
+
+function toggleSoundAlert() {
+  liveState.soundEnabled = !liveState.soundEnabled;
+  try {
+    localStorage.setItem('surveillance_alert_sound', liveState.soundEnabled ? 'true' : 'false');
+  } catch (_) {}
+
+  const lbl = document.getElementById('lbl-sound-icon');
+  const btn = document.getElementById('btn-sound-toggle');
+  if (lbl) {
+    lbl.textContent = liveState.soundEnabled ? '🔊' : '🔇';
+  }
+  if (btn) {
+    btn.title = liveState.soundEnabled ? 'Alert Sound Enabled (click to mute)' : 'Alert Sound Muted (click to enable)';
+  }
+  showToast(liveState.soundEnabled ? 'Alert audio chiming enabled' : 'Alert audio muted', 'info', 1200);
+}
+
+// Expose key notification helpers to window for tests & external trigger
+if (typeof window !== 'undefined') {
+  window.displayAnomalyNotificationPopup = displayAnomalyNotificationPopup;
+  window.dismissAnomalyToast = dismissAnomalyToast;
+  window.focusCameraTile = focusCameraTile;
+  window.pollRealtimeAnomalyEvents = pollRealtimeAnomalyEvents;
 }
