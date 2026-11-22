@@ -1613,32 +1613,52 @@ code, pre, .mono {
 }
 
 /* Dynamic Grid Layouts */
+/* Surveillance Grid Container (Main Page Focus) */
+.surveillance-grid-main {
+  width: 100%;
+  margin-bottom: 1.5rem;
+  min-height: 520px;
+}
+
 .camera-grid {
   display: grid;
   gap: 1rem;
   width: 100%;
+  box-sizing: border-box;
 }
 
 .camera-grid.grid-1 {
   grid-template-columns: minmax(0, 1fr);
-  max-width: 1100px;
+  max-width: 1200px;
   margin: 0 auto;
+}
+.camera-grid.grid-1 .camera-card:nth-of-type(n+2) {
+  display: none;
 }
 
 .camera-grid.grid-2 {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
+.camera-grid.grid-2 .camera-card:nth-of-type(n+3) {
+  display: none;
+}
 
 .camera-grid.grid-4 {
   grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.camera-grid.grid-4 .camera-card:nth-of-type(n+5) {
+  display: none;
 }
 
 .camera-grid.grid-9 {
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
+.camera-grid.grid-9 .camera-card:nth-of-type(n+10) {
+  display: none;
+}
 
 /* Responsive Adaptive Grids */
-@media (max-width: 1200px) {
+@media (max-width: 1024px) {
   .camera-grid.grid-9 {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -1650,6 +1670,26 @@ code, pre, .mono {
   .camera-grid.grid-2 {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+
+/* Grid Fullscreen View */
+.surveillance-grid-main.grid-fullscreen-active,
+.camera-grid:fullscreen,
+.surveillance-grid-main:fullscreen {
+  background: #06090e;
+  padding: 1rem;
+  width: 100vw;
+  height: 100vh;
+  box-sizing: border-box;
+  overflow-y: auto;
+}
+.surveillance-grid-main.grid-fullscreen-active {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 9999;
 }
 
 /* Individual Camera Card */
@@ -1676,18 +1716,38 @@ code, pre, .mono {
 }
 
 .camera-card.error {
-  border-color: rgba(239, 68, 68, 0.4);
+  border-color: rgba(249, 115, 22, 0.45);
 }
 
 /* 1. TOP HEADER */
 .camera-card-header {
-  padding: 0.6rem 0.8rem;
+  padding: 0.5rem 0.75rem;
   background: var(--bg-surface);
   border-bottom: 1px solid var(--border-subtle);
-  display: flex;
-  flex-direction: column;
-  gap: 0.35rem;
   min-width: 0;
+}
+
+.camera-card-header-main {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.camera-card-identity {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-width: 0;
+  flex: 1;
+}
+
+.camera-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex-shrink: 0;
 }
 
 .camera-card-header-row1 {
@@ -1706,7 +1766,8 @@ code, pre, .mono {
   flex: 1;
 }
 
-.camera-card-title-group .camera-name {
+.camera-card-title-group .camera-name,
+.camera-card-identity .camera-name {
   font-size: 0.84rem;
   font-weight: 700;
   color: var(--text-primary);
@@ -1716,7 +1777,8 @@ code, pre, .mono {
   letter-spacing: -0.01em;
 }
 
-.camera-card-title-group .camera-id-pill {
+.camera-card-title-group .camera-id-pill,
+.camera-card-identity .camera-id-pill {
   font-size: 0.68rem;
   color: var(--text-muted);
   background: var(--bg-base);
@@ -1905,9 +1967,157 @@ code, pre, .mono {
   color: var(--text-muted);
 }
 
-.live-indicator.error {
-  color: var(--color-danger);
-  border-color: rgba(239, 68, 68, 0.4);
+.live-indicator.error,
+.live-indicator.warning {
+  color: #f97316;
+  border-color: rgba(249, 115, 22, 0.4);
+}
+
+.live-indicator.paused {
+  color: #f59e0b;
+  border-color: rgba(245, 158, 11, 0.4);
+}
+
+.live-indicator.connecting {
+  color: #06b6d4;
+  border-color: rgba(6, 182, 212, 0.4);
+}
+
+/* Compact Live Monitor Header & Toolbar */
+.live-compact-header {
+  margin-bottom: 1rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.live-toolbar-container {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+
+/* Collapsible Advanced Operations Drawer */
+.advanced-tools-drawer {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  margin-top: 1.5rem;
+  margin-bottom: 2rem;
+  overflow: hidden;
+  transition: border-color var(--transition-normal);
+}
+
+.advanced-tools-drawer[open] {
+  border-color: rgba(6, 182, 212, 0.4);
+}
+
+.advanced-tools-summary {
+  padding: 0.85rem 1.25rem;
+  background: rgba(15, 23, 42, 0.6);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  user-select: none;
+  transition: background var(--transition-fast);
+  list-style: none;
+}
+
+.advanced-tools-summary::-webkit-details-marker {
+  display: none;
+}
+
+.advanced-tools-summary:hover {
+  background: rgba(30, 41, 59, 0.7);
+}
+
+.advanced-summary-left {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  flex-wrap: wrap;
+}
+
+.advanced-summary-icon {
+  font-size: 1.15rem;
+}
+
+.advanced-summary-title {
+  font-weight: 700;
+  font-size: 0.92rem;
+  color: var(--text-primary);
+}
+
+.advanced-summary-tag {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  background: var(--bg-base);
+  padding: 0.15rem 0.5rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+}
+
+.advanced-summary-chevron {
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  transition: transform var(--transition-fast);
+}
+
+.advanced-tools-drawer[open] .advanced-summary-chevron {
+  transform: rotate(180deg);
+}
+
+.advanced-drawer-content {
+  padding: 1.25rem;
+  border-top: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+}
+
+/* Mobile zero-overflow polish */
+@media (max-width: 640px) {
+  .live-compact-header {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.5rem;
+  }
+  .live-toolbar-container {
+    width: 100%;
+    justify-content: flex-start;
+    gap: 0.4rem;
+  }
+  .layout-btn-group .layout-btn {
+    padding: 0.3rem 0.5rem;
+    font-size: 0.75rem;
+  }
+  .camera-card-header {
+    padding: 0.4rem 0.5rem;
+  }
+  .camera-card-identity {
+    flex-wrap: wrap;
+    gap: 0.25rem;
+  }
+  .camera-footer-row-loc {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.25rem;
+  }
+  .camera-footer-row-controls {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.4rem;
+  }
+  .camera-controls-group {
+    justify-content: flex-start;
+  }
 }
 
 .live-dot {

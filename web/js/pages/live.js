@@ -68,14 +68,14 @@ export async function renderLivePage(container) {
   }
 
   container.innerHTML = `
-    <div class="page-header">
+    <div class="page-header live-compact-header">
       <div>
-        <h1 class="page-title">📹 Real-Time CCTV Surveillance & Camera Grid</h1>
+        <h1 class="page-title">📹 Live CCTV Surveillance Grid</h1>
         <p class="page-caption">
-          Monitor multi-sector perimeter feeds, manage IP/RTSP streams, inspect live frame rates, and simulate border CCTV operations.
+          Real-time multi-camera monitoring and feed management.
         </p>
       </div>
-      <div style="display: flex; gap: 0.6rem; align-items: center; flex-wrap: wrap;">
+      <div class="live-toolbar-container">
         <!-- Grid Layout Switcher -->
         <div class="layout-btn-group" id="layout-switchers" role="group" aria-label="Camera Grid Layout">
           <button class="layout-btn ${liveState.gridLayout === 'grid-1' ? 'active' : ''}" data-layout="grid-1" title="1 Camera Focus">
@@ -93,20 +93,45 @@ export async function renderLivePage(container) {
         </div>
 
         <!-- Action Buttons -->
-        <button id="btn-quick-demo-cameras" class="filter-btn" style="color: var(--color-cyan); border-color: rgba(6, 182, 212, 0.4); display: inline-flex; align-items: center; gap: 0.35rem;" title="1-Click Launch 4 Suggested Border Sector Cameras">
-          <span>⚡</span>
-          <span>4-Sector CCTV Setup</span>
-        </button>
-        <button id="btn-open-register-modal" class="btn-primary" style="display: inline-flex; align-items: center; gap: 0.35rem;" title="Register Physical IP / RTSP Camera">
+        <button id="btn-open-register-modal" class="btn-primary" title="Register Surveillance Camera">
           <span>➕</span>
-          <span>Register RTSP Camera</span>
+          <span>Add Camera</span>
+        </button>
+        <button id="btn-grid-fullscreen" class="filter-btn" title="Toggle Grid Fullscreen">
+          <span>⛶</span>
+          <span>Fullscreen</span>
+        </button>
+        <button id="btn-refresh-cameras" class="filter-btn" title="Refresh camera telemetry">
+          <span>🔄</span>
+          <span>Refresh</span>
         </button>
       </div>
     </div>
 
-    <!-- Top KPI Comparison Cards -->
-    <section>
-      <div class="kpi-summary-grid" id="live-kpi-grid">
+    <!-- Main Video Grid Section (Dominant Surveillance View) -->
+    <section class="surveillance-grid-main">
+      <span class="mono" id="grid-layout-label" style="display: none;">Layout: 4-Cam Grid (2x2)</span>
+      <div id="cameras-grid-container" class="camera-grid ${liveState.gridLayout}">
+        <div class="skeleton" style="height: 280px; border-radius: var(--radius-md);"></div>
+        <div class="skeleton" style="height: 280px; border-radius: var(--radius-md);"></div>
+      </div>
+    </section>
+
+    <!-- Collapsible Advanced Operations & Diagnostic Tools Drawer -->
+    <details id="advanced-operator-drawer" class="advanced-tools-drawer">
+      <summary class="advanced-tools-summary">
+        <div class="advanced-summary-left">
+          <span class="advanced-summary-icon">🛠️</span>
+          <span class="advanced-summary-title">Advanced Diagnostics & System Operations</span>
+          <span class="advanced-summary-tag">Telemetry, Calibration, Robustness & Anomaly Modules</span>
+        </div>
+        <span class="advanced-summary-chevron">▼</span>
+      </summary>
+      <div class="advanced-drawer-content">
+
+        <!-- Top KPI Comparison Cards -->
+        <section>
+          <div class="kpi-summary-grid" id="live-kpi-grid">
         <div class="kpi-card">
           <div class="kpi-title">Registered Cameras</div>
           <div class="kpi-num" id="kpi-total-cameras">-</div>
@@ -166,6 +191,9 @@ export async function renderLivePage(container) {
 
       <!-- Action Buttons Strip -->
       <div class="demo-actions-strip">
+        <button id="btn-quick-demo-cameras" class="filter-btn" style="color: var(--color-cyan); border-color: rgba(6, 182, 212, 0.4);" title="1-Click Launch 4 Suggested Border Sector Cameras">
+          <span>⚡</span> 4-Sector CCTV Setup
+        </button>
         <button id="btn-global-start-all" class="filter-btn" style="color: #10b981; border-color: rgba(16, 185, 129, 0.4);" title="Start / connect all registered simulated cameras">
           <span>▶️</span> Start All
         </button>
@@ -175,7 +203,7 @@ export async function renderLivePage(container) {
         <button id="btn-global-resume-all" class="filter-btn" style="color: var(--color-cyan); border-color: rgba(6, 182, 212, 0.4);" title="Resume all paused simulated cameras">
           <span>⏯️</span> Resume All
         </button>
-        <button id="btn-global-stop-all" class="filter-btn" style="color: var(--color-danger); border-color: rgba(239, 68, 68, 0.4);" title="Safely stop all simulated cameras">
+        <button id="btn-global-stop-all" class="filter-btn" style="color: #f97316; border-color: rgba(249, 115, 22, 0.4);" title="Safely stop all simulated cameras">
           <span>⏹️</span> Stop All
         </button>
         <button id="btn-global-reset-demo" class="filter-btn" title="Reset all simulated cameras to frame 0 and restart">
@@ -1169,29 +1197,8 @@ export async function renderLivePage(container) {
       </div>
     </section>
 
-    <!-- Surveillance Grid Section -->
-    <section style="margin-top: 1.5rem;">
-      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.85rem;">
-        <div style="display: flex; align-items: center; gap: 0.5rem; font-weight: 700; font-size: 1.05rem;">
-          <span>📺</span>
-          <span>Live CCTV Surveillance Grid</span>
-          <span class="mono" style="font-size: 0.72rem; color: var(--text-muted); background: var(--bg-surface); padding: 0.15rem 0.45rem; border-radius: var(--radius-sm); border: 1px solid var(--border-subtle);" id="grid-layout-label">
-            Layout: 4-Cam Grid (2x2)
-          </span>
-        </div>
-        <div style="display: flex; gap: 0.5rem; align-items: center;">
-          <button id="btn-refresh-cameras" class="filter-btn" style="padding: 0.35rem 0.75rem;" title="Refresh camera telemetry">
-            🔄 Refresh
-          </button>
-        </div>
-      </div>
-
-      <!-- Main Video Grid Container -->
-      <div id="cameras-grid-container" class="camera-grid ${liveState.gridLayout}">
-        <div class="skeleton" style="height: 280px; border-radius: var(--radius-md);"></div>
-        <div class="skeleton" style="height: 280px; border-radius: var(--radius-md);"></div>
-      </div>
-    </section>
+      </div> <!-- .advanced-drawer-content -->
+    </details> <!-- #advanced-operator-drawer -->
 
     <!-- Camera Registration / Edit Modal -->
     <div id="camera-modal" class="modal-backdrop" style="display: none;">
@@ -1819,6 +1826,10 @@ function setupLivePageEvents(container) {
 
   // Fullscreen elements
   const closeFsBtn = container.querySelector('#btn-close-fullscreen');
+  const gridFsBtn = container.querySelector('#btn-grid-fullscreen');
+  if (gridFsBtn) {
+    gridFsBtn.addEventListener('click', toggleGridFullscreen);
+  }
 
   // Layout switcher buttons
   const layoutButtons = container.querySelectorAll('#layout-switchers .layout-btn');
@@ -2487,7 +2498,7 @@ function updateCamerasGrid(container, cameras, previousCameras) {
       if (liveBadge) {
         if (isOnline) {
           if (isPaused) {
-            liveBadge.className = 'live-indicator offline';
+            liveBadge.className = 'live-indicator paused';
             liveBadge.innerHTML = `<span>⏸️ PAUSED</span>`;
           } else {
             liveBadge.className = `live-indicator ${cam.is_demo ? 'demo' : 'live'}`;
@@ -2497,8 +2508,8 @@ function updateCamerasGrid(container, cameras, previousCameras) {
           liveBadge.className = 'live-indicator connecting';
           liveBadge.innerHTML = `<span>⏳ CONNECTING...</span>`;
         } else if (isError) {
-          liveBadge.className = 'live-indicator error';
-          liveBadge.innerHTML = `<span>⚠️ STREAM ERROR</span>`;
+          liveBadge.className = 'live-indicator warning';
+          liveBadge.innerHTML = `<span>⚠️ STREAM ALERT</span>`;
         } else {
           liveBadge.className = 'live-indicator offline';
           liveBadge.innerHTML = `<span>⏹️ STANDBY</span>`;
@@ -2529,8 +2540,8 @@ function updateCamerasGrid(container, cameras, previousCameras) {
       // Update Status Pill in Footer
       const statusPill = card.querySelector('.camera-footer-row-loc .status-pill');
       if (statusPill) {
-        statusPill.className = `status-pill ${isOnline ? (isPaused ? 'warning' : 'connected') : 'disconnected'}`;
-        statusPill.textContent = isOnline ? (isPaused ? 'PAUSED' : 'STREAMING') : (isError ? 'ERROR' : isConnecting ? 'CONNECTING' : 'STANDBY');
+        statusPill.className = `status-pill ${isOnline ? (isPaused ? 'warning' : 'connected') : (isError ? 'warning' : isConnecting ? 'info' : 'disconnected')}`;
+        statusPill.textContent = isOnline ? (isPaused ? 'PAUSED' : 'STREAMING') : (isError ? 'STANDBY' : isConnecting ? 'CONNECTING' : 'DISCONNECTED');
       }
 
       // Update Pause / Resume button icon, text, and data-is-paused attribute
@@ -2586,14 +2597,14 @@ function renderCameraCardHtml(cam) {
 
   const liveBadgeClass = isOnline
     ? isPaused
-      ? 'live-indicator offline'
+      ? 'live-indicator paused'
       : cam.is_demo
       ? 'live-indicator demo'
       : 'live-indicator live'
     : isConnecting
     ? 'live-indicator connecting'
     : isError
-    ? 'live-indicator error'
+    ? 'live-indicator warning'
     : 'live-indicator offline';
 
   const liveBadgeText = isOnline
@@ -2605,7 +2616,7 @@ function renderCameraCardHtml(cam) {
     : isConnecting
     ? 'CONNECTING...'
     : isError
-    ? 'STREAM ERROR'
+    ? 'STREAM ALERT'
     : 'STANDBY';
 
   const fpsText = cam.fps !== undefined ? `${cam.fps} fps` : '-- fps';
@@ -2613,31 +2624,25 @@ function renderCameraCardHtml(cam) {
 
   return `
     <div class="camera-card ${isOnline ? 'online' : isError ? 'error' : ''}" data-camera-id="${cam.camera_id}">
-      <!-- 1. TOP HEADER -->
+      <!-- 1. TOP HEADER (SURVEILLANCE HUD) -->
       <div class="camera-card-header">
-        <div class="camera-card-header-row1">
-          <div class="camera-card-title-group">
+        <div class="camera-card-header-main">
+          <div class="camera-card-identity">
+            <div class="${liveBadgeClass}" title="Status: ${liveBadgeText}">
+              ${!isPaused && isOnline ? '<span class="live-dot"></span>' : ''}
+              <span>${liveBadgeText}</span>
+            </div>
             <span class="camera-name" title="${escapeHtml(cam.camera_name)}">${escapeHtml(cam.camera_name)}</span>
             <span class="mono camera-id-pill">${escapeHtml(cam.camera_id)}</span>
             <span class="mono roi-badge" id="roi-badge-${cam.camera_id}" style="font-size: 0.62rem; padding: 0.1rem 0.35rem; border-radius: 3px; background: rgba(16, 185, 129, 0.15); color: #10b981; border: 1px solid rgba(16, 185, 129, 0.3); display: none;">ROI: 0</span>
           </div>
-          <button id="btn-fs-${cam.camera_id}" class="filter-btn btn-fullscreen" data-camera-id="${cam.camera_id}" title="Fullscreen view" style="padding: 0.15rem 0.45rem; font-size: 0.75rem; border-color: rgba(255,255,255,0.2);">
-            ⛶
-          </button>
-        </div>
-        <div class="camera-card-header-row2">
-          <div style="display: flex; align-items: center; gap: 0.35rem; flex-wrap: wrap;">
-            <div class="${liveBadgeClass}">
-              ${!isPaused && isOnline ? '<span class="live-dot"></span>' : ''}
-              <span>${liveBadgeText}</span>
-            </div>
-            <div class="motion-status-badge" id="motion-badge-${cam.camera_id}" style="font-size: 0.68rem; font-family: var(--font-mono); font-weight: 700; padding: 0.12rem 0.45rem; border-radius: var(--radius-sm); background: rgba(100, 116, 139, 0.2); color: #94a3b8; border: 1px solid rgba(148, 163, 184, 0.3); display: inline-flex; align-items: center; gap: 0.3rem;">
-              <span class="motion-dot" style="width: 6px; height: 6px; border-radius: 50%; background: currentColor;"></span>
-              <span class="motion-text">INACTIVE</span>
-            </div>
-          </div>
-          <div class="camera-telemetry-tag mono">
-            <span class="card-res-val">${resText}</span> @ <span class="card-fps-val">${fpsText}</span>
+          <div class="camera-card-actions">
+            <span class="camera-telemetry-tag mono">
+              <span class="card-res-val">${resText}</span> @ <span class="card-fps-val">${fpsText}</span>
+            </span>
+            <button id="btn-fs-${cam.camera_id}" class="filter-btn btn-fullscreen" data-camera-id="${cam.camera_id}" title="Fullscreen view" style="padding: 0.2rem 0.45rem; font-size: 0.75rem;">
+              ⛶
+            </button>
           </div>
         </div>
       </div>
@@ -2649,7 +2654,7 @@ function renderCameraCardHtml(cam) {
 
       <!-- 3. BOTTOM SECTION -->
       <div class="camera-card-footer">
-        <!-- Top Info Row -->
+        <!-- Location & Status Row -->
         <div class="camera-footer-row-loc">
           <div class="camera-location-label" title="${escapeHtml(cam.location_description || 'Border Surveillance Zone')}">
             <span>📍</span>
@@ -2660,8 +2665,8 @@ function renderCameraCardHtml(cam) {
             <span class="mono card-frame-val" style="font-size: 0.72rem; color: var(--text-muted);">
               ${cam.current_frame_pos ? (cam.total_frames ? `Frame ${cam.current_frame_pos} / ${cam.total_frames}` : `Frame ${cam.current_frame_pos}`) : ''}
             </span>
-            <span class="status-pill ${isOnline ? (isPaused ? 'warning' : 'connected') : 'disconnected'}" style="font-size: 0.68rem; padding: 0.12rem 0.45rem;">
-              ${isOnline ? (isPaused ? 'PAUSED' : 'STREAMING') : (isError ? 'ERROR' : isConnecting ? 'CONNECTING' : 'STANDBY')}
+            <span class="status-pill ${isOnline ? (isPaused ? 'warning' : 'connected') : (isError ? 'warning' : isConnecting ? 'info' : 'disconnected')}" style="font-size: 0.68rem; padding: 0.12rem 0.45rem;">
+              ${isOnline ? (isPaused ? 'PAUSED' : 'STREAMING') : (isError ? 'STANDBY' : isConnecting ? 'CONNECTING' : 'DISCONNECTED')}
             </span>
           </div>
         </div>
@@ -2683,8 +2688,49 @@ function renderCameraCardHtml(cam) {
                </div>`
         }
 
-        <!-- Motion Analytics Telemetry Row (Stage 12.3.1 & Stage 12.3.2) -->
-        <div class="camera-footer-row-motion" id="motion-row-${cam.camera_id}" style="display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.7rem; background: var(--bg-base); padding: 0.3rem 0.5rem; border-radius: var(--radius-sm); border: 1px solid var(--border-subtle);">
+        <!-- Primary Controls Row -->
+        <div class="camera-footer-row-controls">
+          <div class="camera-controls-group">
+            ${
+              cam.is_demo && isOnline
+                ? `<div class="speed-pill-group" data-camera-id="${cam.camera_id}">
+                     <button class="speed-pill ${Math.abs(speed - 0.5) < 0.05 ? 'active' : ''}" data-speed="0.5" title="0.5x Slow Motion">0.5x</button>
+                     <button class="speed-pill ${Math.abs(speed - 1.0) < 0.05 ? 'active' : ''}" data-speed="1.0" title="1.0x Normal Speed">1x</button>
+                     <button class="speed-pill ${Math.abs(speed - 1.5) < 0.05 ? 'active' : ''}" data-speed="1.5" title="1.5x Fast Speed">1.5x</button>
+                     <button class="speed-pill ${Math.abs(speed - 2.0) < 0.05 ? 'active' : ''}" data-speed="2.0" title="2.0x Double Speed">2x</button>
+                   </div>
+                   <button id="btn-pause-${cam.camera_id}" class="filter-btn btn-pause-toggle" data-camera-id="${cam.camera_id}" data-is-paused="${isPaused ? 'true' : 'false'}" style="padding: 0.3rem 0.6rem; font-size: 0.75rem;" title="${isPaused ? 'Resume playback' : 'Pause playback'}">
+                     ${isPaused ? '▶️ Resume' : '⏸️ Pause'}
+                   </button>`
+                : ''
+            }
+            ${
+              isOnline
+                ? `<button id="btn-disconnect-${cam.camera_id}" class="filter-btn btn-disconnect" data-camera-id="${cam.camera_id}" style="color: #f97316; border-color: rgba(249, 115, 22, 0.4); padding: 0.3rem 0.6rem; font-size: 0.75rem;" title="Disconnect stream">
+                     ⏹️ Stop
+                   </button>`
+                : `<button id="btn-connect-${cam.camera_id}" class="btn-primary btn-connect" data-camera-id="${cam.camera_id}" style="padding: 0.3rem 0.65rem; font-size: 0.75rem;" title="Start / Connect stream">
+                     ▶️ Connect
+                   </button>`
+            }
+            <button id="btn-edit-${cam.camera_id}" class="filter-btn btn-edit" data-camera-id="${cam.camera_id}" style="padding: 0.3rem 0.55rem; font-size: 0.75rem;" title="Edit camera metadata">
+              ✏️
+            </button>
+            <button id="btn-delete-${cam.camera_id}" class="filter-btn btn-delete" data-camera-id="${cam.camera_id}" style="padding: 0.3rem 0.5rem; color: var(--text-muted); font-size: 0.75rem;" title="Delete camera">
+              🗑️
+            </button>
+            <button class="filter-btn btn-camera-roi" data-camera-id="${cam.camera_id}" style="padding: 0.3rem 0.5rem; font-size: 0.72rem; color: #10b981; border-color: rgba(16, 185, 129, 0.4);" title="Configure Region of Interest (ROI) polygon zones">
+              📐 ROI
+            </button>
+          </div>
+
+          <button class="filter-btn btn-tile-metrics-toggle" data-camera-id="${cam.camera_id}" style="padding: 0.25rem 0.5rem; font-size: 0.7rem; color: var(--text-muted);" title="Toggle telemetry metrics">
+            ⚡ Metrics
+          </button>
+        </div>
+
+        <!-- Collapsible Motion Telemetry Block (Preserves all elements for updates) -->
+        <div class="camera-footer-row-motion" id="motion-row-${cam.camera_id}" style="display: none; flex-direction: column; gap: 0.25rem; font-size: 0.7rem; background: var(--bg-base); padding: 0.35rem 0.5rem; border-radius: var(--radius-sm); border: 1px solid var(--border-subtle); margin-top: 0.25rem;">
           <!-- Top row: Percentage & preview / details buttons -->
           <div style="display: flex; align-items: center; justify-content: space-between; gap: 0.35rem;">
             <div style="display: flex; align-items: center; gap: 0.35rem; color: var(--text-secondary);" class="mono">
@@ -2694,9 +2740,6 @@ function renderCameraCardHtml(cam) {
               <span style="color: var(--color-cyan);" id="motion-fps-${cam.camera_id}">@ 0.0 fps</span>
             </div>
             <div style="display: flex; align-items: center; gap: 0.25rem;">
-              <button class="filter-btn btn-camera-roi" data-camera-id="${cam.camera_id}" style="padding: 0.12rem 0.35rem; font-size: 0.65rem; color: #10b981; border-color: rgba(16, 185, 129, 0.4);" title="Configure Region of Interest (ROI) polygon zones">
-                📐 ROI
-              </button>
               <button class="filter-btn btn-analytics-preview" data-camera-id="${cam.camera_id}" style="padding: 0.12rem 0.35rem; font-size: 0.65rem; color: var(--color-cyan); border-color: rgba(6, 182, 212, 0.4);" title="View real-time motion bounding boxes and mask">
                 🎯 Preview
               </button>
@@ -2735,47 +2778,6 @@ function renderCameraCardHtml(cam) {
               <span style="color: var(--text-secondary);" id="motion-zscore-${cam.camera_id}">Z: 0.00</span>
               <span class="anomaly-pill anomaly-normal" id="motion-anomaly-badge-${cam.camera_id}">NORMAL</span>
             </div>
-          </div>
-        </div>
-
-        <!-- Bottom Controls Strip -->
-        <div class="camera-footer-row-controls">
-          <!-- Speed Selector for Simulated Feeds -->
-          ${
-            cam.is_demo && isOnline
-              ? `<div class="speed-pill-group" data-camera-id="${cam.camera_id}">
-                   <button class="speed-pill ${Math.abs(speed - 0.5) < 0.05 ? 'active' : ''}" data-speed="0.5" title="0.5x Slow Motion">0.5x</button>
-                   <button class="speed-pill ${Math.abs(speed - 1.0) < 0.05 ? 'active' : ''}" data-speed="1.0" title="1.0x Normal Speed">1x</button>
-                   <button class="speed-pill ${Math.abs(speed - 1.5) < 0.05 ? 'active' : ''}" data-speed="1.5" title="1.5x Fast Speed">1.5x</button>
-                   <button class="speed-pill ${Math.abs(speed - 2.0) < 0.05 ? 'active' : ''}" data-speed="2.0" title="2.0x Double Speed">2x</button>
-                 </div>`
-              : '<div></div>'
-          }
-
-          <!-- Playback & Management Controls -->
-          <div class="camera-controls-group">
-            ${
-              cam.is_demo && isOnline
-                ? `<button id="btn-pause-${cam.camera_id}" class="filter-btn btn-pause-toggle" data-camera-id="${cam.camera_id}" data-is-paused="${isPaused ? 'true' : 'false'}" style="padding: 0.35rem 0.65rem; font-size: 0.75rem;" title="${isPaused ? 'Resume playback' : 'Pause playback'}">
-                     ${isPaused ? '▶️ Resume' : '⏸️ Pause'}
-                   </button>`
-                : ''
-            }
-            ${
-              isOnline
-                ? `<button id="btn-disconnect-${cam.camera_id}" class="filter-btn btn-disconnect" data-camera-id="${cam.camera_id}" style="color: var(--color-danger); border-color: rgba(239, 68, 68, 0.4); padding: 0.35rem 0.65rem; font-size: 0.75rem;" title="Disconnect stream">
-                     ⏹️ Stop
-                   </button>`
-                : `<button id="btn-connect-${cam.camera_id}" class="btn-primary btn-connect" data-camera-id="${cam.camera_id}" style="padding: 0.35rem 0.75rem; font-size: 0.75rem;" title="Start / Connect stream">
-                     ▶️ Connect
-                   </button>`
-            }
-            <button id="btn-edit-${cam.camera_id}" class="filter-btn btn-edit" data-camera-id="${cam.camera_id}" style="padding: 0.35rem 0.6rem; font-size: 0.75rem;" title="Edit camera metadata">
-              ✏️
-            </button>
-            <button id="btn-delete-${cam.camera_id}" class="filter-btn btn-delete" data-camera-id="${cam.camera_id}" style="padding: 0.35rem 0.55rem; color: var(--text-muted); font-size: 0.75rem;" title="Delete camera">
-              🗑️
-            </button>
           </div>
         </div>
       </div>
@@ -2876,6 +2878,18 @@ function attachStageHandlers(card, cam) {
   if (roiBtn) {
     roiBtn.addEventListener('click', () => openRoiModal(cid));
   }
+  const toggleMetricsBtn = card.querySelector(`.btn-tile-metrics-toggle[data-camera-id="${cid}"]`);
+  if (toggleMetricsBtn) {
+    toggleMetricsBtn.addEventListener('click', () => {
+      const motionRow = card.querySelector(`#motion-row-${cid}`);
+      if (motionRow) {
+        const isHidden = motionRow.style.display === 'none';
+        motionRow.style.display = isHidden ? 'flex' : 'none';
+        toggleMetricsBtn.style.color = isHidden ? 'var(--color-cyan)' : 'var(--text-muted)';
+        toggleMetricsBtn.textContent = isHidden ? '⚡ Hide' : '⚡ Metrics';
+      }
+    });
+  }
 
   // Snapshot loop for dense multi-camera grid (avoids HTTP/1.1 socket exhaustion)
   const img = card.querySelector('.snapshot-feed');
@@ -2937,6 +2951,45 @@ function closeFullscreenModal() {
   liveState.fullscreenCameraId = null;
   if (modal) modal.style.display = 'none';
   if (img) img.src = '';
+}
+
+/* Grid Fullscreen View Toggle */
+function toggleGridFullscreen() {
+  const gridSection = document.querySelector('.surveillance-grid-main') || document.getElementById('cameras-grid-container');
+  if (!gridSection) return;
+
+  const fsBtn = document.getElementById('btn-grid-fullscreen');
+
+  if (!document.fullscreenElement && !gridSection.classList.contains('grid-fullscreen-active')) {
+    if (gridSection.requestFullscreen) {
+      gridSection.requestFullscreen().catch(() => {
+        gridSection.classList.toggle('grid-fullscreen-active');
+      });
+    } else {
+      gridSection.classList.toggle('grid-fullscreen-active');
+    }
+    if (fsBtn) fsBtn.innerHTML = '<span>🗗</span> <span>Exit Fullscreen</span>';
+  } else {
+    if (document.fullscreenElement && document.exitFullscreen) {
+      document.exitFullscreen().catch(() => {});
+    }
+    gridSection.classList.remove('grid-fullscreen-active');
+    if (fsBtn) fsBtn.innerHTML = '<span>⛶</span> <span>Fullscreen</span>';
+  }
+}
+
+if (!window.__gridFullscreenBound) {
+  window.__gridFullscreenBound = true;
+  document.addEventListener('fullscreenchange', () => {
+    const fsBtn = document.getElementById('btn-grid-fullscreen');
+    const gridSection = document.querySelector('.surveillance-grid-main') || document.getElementById('cameras-grid-container');
+    if (!document.fullscreenElement) {
+      if (gridSection) gridSection.classList.remove('grid-fullscreen-active');
+      if (fsBtn) fsBtn.innerHTML = '<span>⛶</span> <span>Fullscreen</span>';
+    } else {
+      if (fsBtn) fsBtn.innerHTML = '<span>🗗</span> <span>Exit Fullscreen</span>';
+    }
+  });
 }
 
 /* FIXED Camera Pause / Resume Toggle */
