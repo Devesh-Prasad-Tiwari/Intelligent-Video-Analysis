@@ -1,0 +1,72 @@
+{
+  "button_1": {
+    "state": {
+      "btnActive": true,
+      "display": "block",
+      "rowCount": 10
+    },
+    "seek_verified": true
+  },
+  "button_2": {
+    "state": {
+      "btnActive": true,
+      "cardCount": 3,
+      "display": "block",
+      "imgCount": 3,
+      "videoCount": 3
+    },
+    "clip_ready": {
+      "readyState": 4,
+      "src": "http://127.0.0.1:8000/api/outputs/up_1794750137_e140e6/clips/group_00.mp4"
+    }
+  },
+  "button_3": {
+    "state": {
+      "btnActive": true,
+      "display": "block",
+      "hasPlotSvg": true
+    }
+  },
+  "responsive_testing": {
+    "1920x1080": {
+      "allButtonsPresent": true,
+      "hasHorizontalOverflow": false,
+      "tab1Rect": {
+        "height": 34,
+        "width": 307
+      }
+    },
+    "1366x768": {
+      "allButtonsPresent": true,
+      "hasHorizontalOverflow": false,
+      "tab1Rect": {
+        "height": 34,
+        "width": 307
+      }
+    },
+    "1024x768": {
+      "allButtonsPresent": true,
+      "hasHorizontalOverflow": false,
+      "tab1Rect": {
+        "height": 34,
+        "width": 307
+      }
+    },
+    "768x1024": {
+      "allButtonsPresent": true,
+      "hasHorizontalOverflow": false,
+      "tab1Rect": {
+        "height": 34,
+        "width": 307
+      }
+    },
+    "390x844": {
+      "allButtonsPresent": true,
+      "hasHorizontalOverflow": false,
+      "tab1Rect": {
+        "height": 34,
+        "width": 307
+      }
+    }
+  }
+}

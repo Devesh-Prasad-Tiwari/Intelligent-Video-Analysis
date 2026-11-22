@@ -560,13 +560,19 @@ function renderAnalysisResults(data) {
     <!-- Section 4: Detailed Result Tabs -->
     <section class="detail-card" style="margin-top: 1.5rem;">
       <div class="filter-bar" id="result-tabs-bar" style="margin-bottom: 1.25rem;">
-        <button class="filter-btn active" data-tab="active_windows">🔥 Most Active Windows (Activity Ranking)</button>
-        <button class="filter-btn" data-tab="merged_clips">🎬 Merged Clips & Key Frames (${Object.keys(clips).length} Groups)</button>
-        <button class="filter-btn" data-tab="timeline_chart">📈 Activity Score Trajectory Chart</button>
+        <button class="filter-btn active" data-tab="active_windows" id="btn-tab-active-windows">
+          <span>🔥</span> <span>Most Active Windows (Activity Ranking)</span>
+        </button>
+        <button class="filter-btn" data-tab="merged_clips" id="btn-tab-merged-clips">
+          <span>🎬</span> <span>Merged Clips & Key Frames (${Object.keys(clips).length} Groups)</span>
+        </button>
+        <button class="filter-btn" data-tab="timeline_chart" id="btn-tab-timeline-chart">
+          <span>📈</span> <span>Activity Score Trajectory Chart</span>
+        </button>
       </div>
 
       <!-- Tab 1: Most Active Windows Table -->
-      <div id="tab-content-active-windows" class="result-tab-content">
+      <div id="tab-content-active_windows" data-tab-panel="active_windows" class="result-tab-content">
         <div style="margin-bottom: 0.75rem;">
           <h3 style="font-size: 1.05rem; font-weight: 700;">🔥 Most Active Windows (Activity Ranking)</h3>
           <p style="font-size: 0.8rem; color: var(--text-secondary);">
@@ -587,9 +593,10 @@ function renderAnalysisResults(data) {
               </tr>
             </thead>
             <tbody>
-              ${ranked
-                .map(
-                  (rw) => `
+              ${ranked && ranked.length > 0
+                ? ranked
+                    .map(
+                      (rw) => `
                 <tr class="clickable" data-seek="${rw.start_sec}">
                   <td class="mono" style="font-weight: 700; color: var(--color-cyan);">#${rw.window_idx}</td>
                   <td class="mono">${rw.start_sec}s – ${rw.end_sec}s</td>
@@ -605,15 +612,22 @@ function renderAnalysisResults(data) {
                   <td style="font-size: 0.8rem; color: var(--text-secondary);">${rw.reason}</td>
                 </tr>
               `
-                )
-                .join('')}
+                    )
+                    .join('')
+                : `
+                <tr>
+                  <td colspan="6" style="text-align: center; color: var(--text-muted); padding: 2rem;">
+                    No active windows recorded for this video.
+                  </td>
+                </tr>
+              `}
             </tbody>
           </table>
         </div>
       </div>
 
       <!-- Tab 2: Merged Clips & Key Frames -->
-      <div id="tab-content-merged-clips" class="result-tab-content" style="display: none;">
+      <div id="tab-content-merged_clips" data-tab-panel="merged_clips" class="result-tab-content" style="display: none;">
         <div style="margin-bottom: 1rem;">
           <h3 style="font-size: 1.05rem; font-weight: 700;">🎬 Merged Clips & Key Frames per Discovered Group</h3>
           <p style="font-size: 0.8rem; color: var(--text-secondary);">
@@ -622,64 +636,88 @@ function renderAnalysisResults(data) {
           </p>
         </div>
 
-        <div class="merged-groups-grid">
-          ${Object.entries(clips)
-            .map(([gidStr, cInfo]) => {
-              const gid = parseInt(gidStr, 10);
-              const kInfo = keys[gidStr] || {};
-              return `
-              <div class="merged-group-card">
-                <div style="display: flex; align-items: center; justify-content: space-between;">
-                  <strong style="color: ${CLUSTER_COLORS[gid % CLUSTER_COLORS.length]}; font-size: 0.95rem;">
-                    📁 Activity Group ${String(gid).padStart(2, '0')}
-                  </strong>
-                  <span class="mono" style="font-size: 0.75rem; color: var(--text-muted);">${cInfo.duration_sec || 0}s duration</span>
-                </div>
-
-                <!-- Merged Continuous Video -->
-                ${
-                  cInfo.clip_path
-                    ? `
-                  <video src="/api/${cInfo.clip_path}" controls preload="metadata" playsinline></video>
-                  <a href="/api/${cInfo.clip_path}" download="${uploadId}_group_${String(gid).padStart(2, '0')}.mp4" class="btn-primary" style="font-size: 0.8rem; padding: 0.4rem 0.75rem; text-decoration: none; justify-content: center;">
-                    <span>⬇️ Download Group Clip (.mp4)</span>
-                  </a>
-                `
-                    : `<div style="color: var(--color-danger); font-size: 0.8rem;">Clip rendering error</div>`
-                }
-
-                <!-- Representative Key Image -->
-                ${
-                  kInfo.file_path
-                    ? `
-                  <div style="border-top: 1px solid var(--border-subtle); padding-top: 0.6rem; margin-top: 0.3rem;">
-                    <div style="font-size: 0.75rem; font-weight: 600; color: var(--text-secondary); margin-bottom: 0.35rem;">
-                      Key Frame (Frame #${kInfo.frame_idx} at ${kInfo.timestamp_sec}s):
-                    </div>
-                    <img src="/api/${kInfo.file_path}" alt="Key frame Group ${gid}" style="width: 100%; aspect-ratio: 16/9; object-fit: cover; border-radius: var(--radius-xs);">
-                    <a href="/api/${kInfo.file_path}" download="${uploadId}_group_${String(gid).padStart(2, '0')}_key.jpg" class="filter-btn" style="width: 100%; margin-top: 0.4rem; text-decoration: none; display: flex; justify-content: center; font-size: 0.75rem;">
-                      <span>⬇️ Download Key Frame (.jpg)</span>
-                    </a>
+        ${Object.keys(clips).length > 0
+          ? `
+          <div class="merged-groups-grid">
+            ${Object.entries(clips)
+              .map(([gidStr, cInfo]) => {
+                const gid = parseInt(gidStr, 10);
+                const kInfo = keys[gidStr] || {};
+                const groupWindows = timeline.filter((w) => w.group_id === gid).length;
+                return `
+                <div class="merged-group-card">
+                  <div style="display: flex; align-items: center; justify-content: space-between;">
+                    <strong style="color: ${CLUSTER_COLORS[gid % CLUSTER_COLORS.length]}; font-size: 0.95rem;">
+                      📁 Activity Group ${String(gid).padStart(2, '0')}
+                    </strong>
+                    <span class="mono" style="font-size: 0.75rem; color: var(--text-muted);">${groupWindows} windows (${cInfo.duration_sec || 0}s duration)</span>
                   </div>
-                `
-                    : ''
-                }
-              </div>
-            `;
-            })
-            .join('')}
-        </div>
+
+                  <div style="font-size: 0.75rem; color: var(--text-secondary);">
+                    Coverage: <span class="mono">${cInfo.start_sec || 0}s – ${cInfo.end_sec || 0}s</span> | ${cInfo.total_merged_intervals || 1} merged interval(s)
+                  </div>
+
+                  <!-- Merged Continuous Video -->
+                  ${
+                    cInfo.clip_path
+                      ? `
+                    <video src="/api/${cInfo.clip_path}" controls preload="metadata" playsinline></video>
+                    <a href="/api/${cInfo.clip_path}" download="${uploadId}_group_${String(gid).padStart(2, '0')}.mp4" class="btn-primary" style="font-size: 0.8rem; padding: 0.4rem 0.75rem; text-decoration: none; justify-content: center;">
+                      <span>⬇️ Download Group Clip (.mp4)</span>
+                    </a>
+                  `
+                      : `<div style="color: var(--color-warning); font-size: 0.8rem; padding: 0.5rem; background: var(--bg-surface); border-radius: var(--radius-xs);">Clip rendering unavailable for this group</div>`
+                  }
+
+                  <!-- Representative Key Image -->
+                  ${
+                    kInfo.file_path
+                      ? `
+                    <div style="border-top: 1px solid var(--border-subtle); padding-top: 0.6rem; margin-top: 0.3rem;">
+                      <div style="font-size: 0.75rem; font-weight: 600; color: var(--text-secondary); margin-bottom: 0.35rem;">
+                        Key Frame (Frame #${kInfo.frame_idx} at ${kInfo.timestamp_sec}s):
+                      </div>
+                      <img src="/api/${kInfo.file_path}" alt="Key frame Group ${gid}" style="width: 100%; aspect-ratio: 16/9; object-fit: cover; border-radius: var(--radius-xs);">
+                      <a href="/api/${kInfo.file_path}" download="${uploadId}_group_${String(gid).padStart(2, '0')}_key.jpg" class="filter-btn" style="width: 100%; margin-top: 0.4rem; text-decoration: none; display: flex; justify-content: center; font-size: 0.75rem;">
+                        <span>⬇️ Download Key Frame (.jpg)</span>
+                      </a>
+                    </div>
+                  `
+                      : ''
+                  }
+                </div>
+              `;
+              })
+              .join('')}
+          </div>
+        `
+          : `
+          <div style="text-align: center; padding: 2.5rem 1rem; color: var(--text-muted); background: var(--bg-surface); border: 1px dashed var(--border-subtle); border-radius: var(--radius-md);">
+            <div style="font-size: 2rem; margin-bottom: 0.5rem;">🎬</div>
+            <div style="font-weight: 600; color: var(--text-secondary); font-size: 0.95rem;">No Merged Group Clips Available</div>
+            <div style="font-size: 0.8rem; margin-top: 0.25rem;">Continuous group clips are generated when consecutive windows belong to the same activity cluster.</div>
+          </div>
+        `}
       </div>
 
       <!-- Tab 3: Chronological Trajectory Chart -->
-      <div id="tab-content-timeline-chart" class="result-tab-content" style="display: none;">
+      <div id="tab-content-timeline_chart" data-tab-panel="timeline_chart" class="result-tab-content" style="display: none;">
         <div style="margin-bottom: 0.75rem;">
           <h3 style="font-size: 1.05rem; font-weight: 700;">📈 Activity Score Trajectory Over Time</h3>
           <p style="font-size: 0.8rem; color: var(--text-secondary);">
-            Motion percentile dynamics across continuous surveillance windows.
+            Motion percentile dynamics across continuous surveillance windows. Click any point to seek video player.
           </p>
         </div>
-        <div id="upload-plotly-trajectory" style="width: 100%; height: 350px;"></div>
+        ${timeline && timeline.length > 0
+          ? `
+          <div id="upload-plotly-trajectory" style="width: 100%; height: 350px;"></div>
+        `
+          : `
+          <div style="text-align: center; padding: 2.5rem 1rem; color: var(--text-muted); background: var(--bg-surface); border: 1px dashed var(--border-subtle); border-radius: var(--radius-md);">
+            <div style="font-size: 2rem; margin-bottom: 0.5rem;">📈</div>
+            <div style="font-weight: 600; color: var(--text-secondary);">No Activity Trajectory Data Available</div>
+          </div>
+        `}
       </div>
     </section>
   `;
@@ -703,24 +741,61 @@ function renderAnalysisResults(data) {
     });
   });
 
-  // Setup tab switcher
-  const tabBtns = container.querySelectorAll('#result-tabs-bar .filter-btn');
-  tabBtns.forEach((btn) => {
-    btn.addEventListener('click', () => {
-      tabBtns.forEach((b) => b.classList.remove('active'));
-      btn.classList.add('active');
-      const tabId = btn.getAttribute('data-tab');
-      uploadState.activeResultTab = tabId;
-
-      container.querySelectorAll('.result-tab-content').forEach((tc) => (tc.style.display = 'none'));
-      const activeContent = container.querySelector(`#tab-content-${tabId}`);
-      if (activeContent) activeContent.style.display = 'block';
-
-      if (tabId === 'timeline_chart') {
-        renderTrajectoryPlot(timeline);
+  // Setup tab switcher function
+  function switchResultTab(tabId) {
+    if (!tabId) return;
+    const tabBtns = container.querySelectorAll('#result-tabs-bar .filter-btn');
+    tabBtns.forEach((b) => {
+      const bTab = b.getAttribute('data-tab');
+      if (bTab === tabId || bTab === tabId.replace(/-/g, '_') || bTab === tabId.replace(/_/g, '-')) {
+        b.classList.add('active');
+      } else {
+        b.classList.remove('active');
       }
     });
+
+    uploadState.activeResultTab = tabId;
+
+    // Hide all tab panels
+    container.querySelectorAll('.result-tab-content').forEach((tc) => {
+      tc.style.display = 'none';
+    });
+
+    // Find target content panel by ID (both underscore and hyphen) or data-tab-panel
+    const normUnderscore = tabId.replace(/-/g, '_');
+    const normHyphen = tabId.replace(/_/g, '-');
+    const activeContent =
+      container.querySelector(`#tab-content-${normUnderscore}`) ||
+      container.querySelector(`#tab-content-${normHyphen}`) ||
+      container.querySelector(`[data-tab-panel="${normUnderscore}"]`) ||
+      container.querySelector(`[data-tab-panel="${normHyphen}"]`);
+
+    if (activeContent) {
+      activeContent.style.display = 'block';
+    }
+
+    if (normUnderscore === 'timeline_chart' || normHyphen === 'timeline-chart') {
+      setTimeout(() => {
+        renderTrajectoryPlot(timeline);
+      }, 50);
+    }
+  }
+
+  // Bind click handlers to tab buttons
+  const tabBtns = container.querySelectorAll('#result-tabs-bar .filter-btn');
+  tabBtns.forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.preventDefault();
+      const tabId = btn.getAttribute('data-tab');
+      switchResultTab(tabId);
+    });
   });
+
+  // Expose switcher for external callers/tests
+  window.switchResultTab = switchResultTab;
+
+  // Initialize active tab state
+  switchResultTab(uploadState.activeResultTab || 'active_windows');
 }
 
 function setupAnalysisPlayer(data) {
@@ -854,27 +929,75 @@ function renderTrajectoryPlot(timeline) {
   const trace = {
     x: timeline.map((w) => w.start_sec),
     y: timeline.map((w) => w.activity_score),
+    customdata: timeline.map((w) => ({
+      windowIdx: w.window_idx,
+      groupId: w.group_id,
+      startSec: w.start_sec,
+      endSec: w.end_sec,
+      motionEnergy: w.motion_energy,
+    })),
     mode: 'lines+markers',
     name: 'Activity Score',
     line: { color: '#06b6d4', width: 2 },
     marker: {
       color: timeline.map((w) => CLUSTER_COLORS[w.group_id % CLUSTER_COLORS.length]),
-      size: 7,
+      size: 8,
+      line: { color: '#ffffff', width: 1 },
     },
     hovertemplate:
-      'Time: %{x}s<br>Activity Score: %{y:.1f}%<extra></extra>',
+      '<b>Window #%{customdata.windowIdx}</b> (%{customdata.startSec}s–%{customdata.endSec}s)<br>' +
+      'Group: <b>Group %{customdata.groupId:02d}</b><br>' +
+      'Activity Score: <b>%{y:.1f}%</b><br>' +
+      'Motion Energy: %{customdata.motionEnergy:.2f}<br>' +
+      '<i>Click point to seek video</i><extra></extra>',
   };
 
   const layout = {
     paper_bgcolor: 'transparent',
     plot_bgcolor: 'transparent',
-    margin: { t: 20, r: 20, b: 40, l: 50 },
+    margin: { t: 25, r: 25, b: 45, l: 55 },
     font: { color: textColor, family: 'system-ui, sans-serif' },
-    xaxis: { title: { text: 'Time in Footage (seconds)', font: { size: 11, color: textColor } }, gridcolor: gridColor },
-    yaxis: { title: { text: 'Activity Score (% rank)', font: { size: 11, color: textColor } }, gridcolor: gridColor, range: [0, 105] },
+    xaxis: {
+      title: { text: 'Time in Footage (seconds)', font: { size: 11, color: textColor } },
+      gridcolor: gridColor,
+      zerolinecolor: gridColor,
+    },
+    yaxis: {
+      title: { text: 'Activity Score (% rank)', font: { size: 11, color: textColor } },
+      gridcolor: gridColor,
+      zerolinecolor: gridColor,
+      range: [0, 105],
+    },
     autosize: true,
   };
 
-  window.Plotly.newPlot(chartElem, [trace], layout, { responsive: true, displayModeBar: false });
+  try {
+    window.Plotly.newPlot(chartElem, [trace], layout, { responsive: true, displayModeBar: false });
+
+    // Attach click-to-seek on plot points
+    if (!chartElem._hasSeekListener) {
+      chartElem._hasSeekListener = true;
+      chartElem.on('plotly_click', (eventData) => {
+        if (eventData && eventData.points && eventData.points.length > 0) {
+          const pt = eventData.points[0];
+          const seekSec = pt.customdata ? pt.customdata.startSec : pt.x;
+          seekAnalysisPlayer(seekSec);
+        }
+      });
+    }
+
+    // Attach responsive resize listener
+    if (!window._uploadPlotlyResizeAttached) {
+      window._uploadPlotlyResizeAttached = true;
+      window.addEventListener('resize', () => {
+        const el = document.getElementById('upload-plotly-trajectory');
+        if (el && window.Plotly && el.offsetParent !== null) {
+          window.Plotly.Plots.resize(el);
+        }
+      });
+    }
+  } catch (err) {
+    console.error('[UploadChart] Plotly render error:', err);
+  }
 }
 
