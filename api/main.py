@@ -58,6 +58,7 @@ from api.camera_manager import (
     mask_stream_url,
     validate_camera_id,
     validate_demo_video_path,
+    validate_readable_video_source,
     get_available_surveillance_sources,
 )
 from api.motion_detector import MotionAnalyticsManager, MotionDetector
@@ -81,6 +82,20 @@ app = FastAPI(
 )
 
 motion_analytics_manager = MotionAnalyticsManager(camera_stream_manager)
+
+
+def _on_camera_stream_started(camera_id: str, source_changed: bool = False) -> None:
+    """Automatically attach/reset real-time motion & anomaly analytics when a stream starts or switches."""
+    motion_analytics_manager.ensure_camera_analytics(camera_id, reset_state=source_changed)
+
+
+def _on_camera_stream_stopped(camera_id: str) -> None:
+    """Stop camera analytics worker when camera stream disconnects or is deleted."""
+    motion_analytics_manager.stop_camera_analytics(camera_id)
+
+
+camera_stream_manager.on_camera_started = _on_camera_stream_started
+camera_stream_manager.on_camera_stopped = _on_camera_stream_stopped
 
 app.add_middleware(
     CORSMiddleware,
@@ -555,7 +570,7 @@ def get_segment_thumbnail(segment_id: str):
     thumbs_dir.mkdir(parents=True, exist_ok=True)
     thumb_path = thumbs_dir / f"{segment_id}.jpg"
 
-    if thumb_path.exists():
+    if thumb_path.exists() and thumb_path.stat().st_size > 0:
         return FileResponse(thumb_path, media_type="image/jpeg")
 
     # Look up segment
@@ -580,16 +595,27 @@ def get_segment_thumbnail(segment_id: str):
     end_f = int(seg_row.get("end_frame", start_f + 240))
     mid_frame = int((start_f + end_f) / 2)
 
-    cap.set(cv2.CAP_PROP_POS_FRAMES, mid_frame)
-    ret, frame = cap.read()
-    cap.release()
+    ret = False
+    frame = None
+    try:
+        for target_f in (mid_frame, start_f, 0):
+            cap.set(cv2.CAP_PROP_POS_FRAMES, max(0, target_f))
+            ret, frame = cap.read()
+            if ret and frame is not None and getattr(frame, "size", 0) > 0:
+                break
+    finally:
+        cap.release()
 
     if not ret or frame is None:
         raise HTTPException(status_code=500, detail="Failed to decode video frame for thumbnail.")
 
-    # Resize to 160x90
+    # Resize to 160x90 and write atomically to avoid partial reads during rapid hover
     thumb = cv2.resize(frame, (160, 90), interpolation=cv2.INTER_AREA)
-    cv2.imwrite(str(thumb_path), thumb, [cv2.IMWRITE_JPEG_QUALITY, 85])
+    tmp_thumb_path = thumbs_dir / f".tmp_{segment_id}_{uuid.uuid4().hex[:8]}.jpg"
+    ok = cv2.imwrite(str(tmp_thumb_path), thumb, [int(cv2.IMWRITE_JPEG_QUALITY), 85])
+    if not ok or not tmp_thumb_path.exists():
+        raise HTTPException(status_code=500, detail="Failed to encode thumbnail JPEG.")
+    tmp_thumb_path.replace(thumb_path)
 
     return FileResponse(thumb_path, media_type="image/jpeg")
 
@@ -1779,20 +1805,24 @@ def change_camera_video_source(camera_id: str, req: CameraChangeSourceRequest):
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
 
+    cam = camera_stream_manager.repository.get_camera(valid_cid)
+    if not cam:
+        raise HTTPException(status_code=404, detail=f"Camera '{valid_cid}' not found in registry.")
+
     resolved_path: Optional[str] = None
     if req.video_id and not state.manifest_df.empty:
         if req.video_id in state.manifest_df.index:
             resolved_path = str(state.manifest_df.loc[req.video_id, "path"])
         else:
             raise HTTPException(status_code=404, detail=f"Video ID '{req.video_id}' not found.")
-    elif req.video_path:
+    elif req.video_path and str(req.video_path).strip():
         resolved_path = req.video_path
 
     if not resolved_path:
         raise HTTPException(status_code=400, detail="video_path or video_id required.")
 
     try:
-        valid_path = validate_demo_video_path(resolved_path)
+        valid_path = validate_readable_video_source(resolved_path)
     except (ValueError, FileNotFoundError) as e:
         raise HTTPException(status_code=400, detail=str(e))
 
@@ -1800,6 +1830,8 @@ def change_camera_video_source(camera_id: str, req: CameraChangeSourceRequest):
         return camera_stream_manager.change_camera_source(valid_cid, valid_path)
     except KeyError:
         raise HTTPException(status_code=404, detail=f"Camera '{valid_cid}' not found in registry.")
+    except (ValueError, FileNotFoundError) as e:
+        raise HTTPException(status_code=400, detail=str(e))
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -1835,6 +1867,12 @@ def start_motion_analytics(req: Optional[AnalyticsStartRequest] = None):
     """Start real-time motion analytics across connected surveillance cameras."""
     cids = req.camera_ids if req else None
     return motion_analytics_manager.start_analytics(camera_ids=cids)
+
+
+@api_router.post("/live/analytics/ensure")
+def ensure_motion_analytics():
+    """Ensure analytics workers are attached to all currently streaming cameras."""
+    return motion_analytics_manager.ensure_connected_cameras_monitored()
 
 
 @api_router.post("/live/analytics/stop")
@@ -2122,13 +2160,31 @@ def get_camera_anomaly_history_endpoint(camera_id: str, limit: int = 100):
 
 
 @api_router.get("/live/analytics/anomalies")
-def get_active_anomalies_endpoint():
+def get_active_anomalies_endpoint(limit: int = Query(50, ge=1, le=200), active_only: bool = Query(False)):
     """
-    Returns list of active or recently sustained anomaly events across all surveillance cameras.
+    Returns active and recently observed statistical anomaly events across all surveillance cameras.
+    Includes SQLite-backed recent events by default so short sustained bursts occurring between polls are preserved.
     """
+    active = motion_analytics_manager.get_active_anomalies()
+    if active_only:
+        return {
+            "timestamp": datetime.datetime.now().isoformat(),
+            "events": active,
+        }
+
+    recent = motion_analytics_manager.get_recent_anomalies(limit=limit)
+    seen_ids = {e["event_id"] for e in active if e.get("event_id")}
+    merged = list(active)
+    for evt in recent:
+        eid = evt.get("event_id")
+        if eid and eid not in seen_ids:
+            seen_ids.add(eid)
+            merged.append(evt)
+
+    merged.sort(key=lambda x: x.get("start_timestamp", ""), reverse=True)
     return {
         "timestamp": datetime.datetime.now().isoformat(),
-        "events": motion_analytics_manager.get_active_anomalies(),
+        "events": merged[:limit],
     }
 
 

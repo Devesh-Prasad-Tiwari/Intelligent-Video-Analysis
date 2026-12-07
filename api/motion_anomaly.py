@@ -130,12 +130,13 @@ class MotionAnomalyDetector:
         if not is_calibrated:
             anomaly_level = AnomalyLevel.NORMAL.value
         else:
-            abs_z = abs(robust_z)
-            if abs_z < 2.0:
+            # Evaluate positive activity surges above the learned baseline;
+            # activity dropping below median (stillness) should not trigger false motion alarms.
+            if robust_z < 2.0:
                 anomaly_level = AnomalyLevel.NORMAL.value
-            elif abs_z <= 3.0:
+            elif robust_z <= 3.0:
                 anomaly_level = AnomalyLevel.LOW_DEVIATION.value
-            elif abs_z <= 4.5:
+            elif robust_z <= 4.5:
                 anomaly_level = AnomalyLevel.MODERATE_DEVIATION.value
             else:
                 anomaly_level = AnomalyLevel.HIGH_DEVIATION.value

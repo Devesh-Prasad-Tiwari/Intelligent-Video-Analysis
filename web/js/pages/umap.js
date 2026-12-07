@@ -18,6 +18,8 @@ import { showToast } from '../app.js';
 
 let umapData = [];
 let distinguishSplit = false;
+let lastInspectedPoint = null;
+let inspectorRenderToken = 0;
 
 // 10 distinct high-contrast colors for discovered activity groups
 const CLUSTER_COLORS = [
@@ -92,13 +94,14 @@ export async function renderUmapPage(container) {
           <span>🔍</span>
           <span>Segment Inspector</span>
         </h3>
-        <p style="font-size: 0.8rem; color: var(--text-secondary);">
+        <p style="font-size: 0.8rem; color: var(--text-secondary);" id="umap-inspector-hint">
           Hover over any point to inspect its surveillance key frame thumbnail. Click to open its group.
         </p>
 
         <div class="umap-thumb-box" id="umap-thumb-box">
-          <div style="color: var(--text-muted); font-size: 0.8rem; text-align: center; padding: 1rem;">
-            Hover over a point to preview frame
+          <div class="umap-thumb-placeholder">
+            <span style="font-size: 1.35rem; opacity: 0.75;">🎞️</span>
+            <span>Hover over a UMAP point to preview keyframe</span>
           </div>
         </div>
 
@@ -147,6 +150,10 @@ export async function renderUmapPage(container) {
     });
   }
 
+  // Reset inspector state on fresh page mount
+  lastInspectedPoint = null;
+  inspectorRenderToken += 1;
+
   await loadUmapData();
 }
 
@@ -157,6 +164,9 @@ async function loadUmapData() {
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
     umapData = data.points || [];
+
+    // Guard against user navigating away before fetch completes
+    if (!document.getElementById('umap-plotly-container')) return;
 
     if (badge) {
       badge.innerHTML = `
@@ -172,6 +182,19 @@ async function loadUmapData() {
     }
     showToast(`Failed to load UMAP data: ${err.message}`, 'error');
   }
+}
+
+function resolveEventPoint(eventPoint) {
+  if (!eventPoint) return null;
+  if (eventPoint.customdata && eventPoint.customdata.segment_id) {
+    return eventPoint.customdata;
+  }
+  const trace = eventPoint.data;
+  if (trace && Array.isArray(trace.customdata) && typeof eventPoint.pointNumber === 'number') {
+    const candidate = trace.customdata[eventPoint.pointNumber];
+    if (candidate && candidate.segment_id) return candidate;
+  }
+  return null;
 }
 
 function renderUmapPlot() {
@@ -195,8 +218,9 @@ function renderUmapPlot() {
   const textColor = isDark ? '#e2e8f0' : '#1e293b';
   const gridColor = isDark ? 'rgba(255, 255, 255, 0.06)' : 'rgba(0, 0, 0, 0.06)';
 
-  // Build Plotly traces: two traces per cluster (one for regular points, one for medoid representatives)
-  const traces = [];
+  // Build Plotly traces: draw all regular points first, then representative diamonds on top
+  const regularTraces = [];
+  const repTraces = [];
 
   for (let cid = 0; cid < 10; cid++) {
     const pts = clusters[cid] || [];
@@ -213,7 +237,7 @@ function renderUmapPlot() {
         return p.split === 'train' ? 'square' : 'circle';
       });
 
-      traces.push({
+      regularTraces.push({
         x: regulars.map((p) => p.x),
         y: regulars.map((p) => p.y),
         mode: 'markers',
@@ -237,15 +261,15 @@ function renderUmapPlot() {
       });
     }
 
-    // Medoid representative points trace (drawn larger)
+    // Medoid representative points trace (drawn larger and on top)
     if (reps.length > 0) {
-      traces.push({
+      repTraces.push({
         x: reps.map((p) => p.x),
         y: reps.map((p) => p.y),
         mode: 'markers',
         name: `Grp ${String(cid).padStart(2, '0')} Rep`,
         legendgroup: `group_${cid}`,
-        showlegend: false, // share legend with regular trace
+        showlegend: regularTraces.length === 0, // share legend with regular trace
         marker: {
           size: 15,
           color: color,
@@ -264,6 +288,8 @@ function renderUmapPlot() {
       });
     }
   }
+
+  const traces = [...regularTraces, ...repTraces];
 
   const layout = {
     paper_bgcolor: 'transparent',
@@ -286,6 +312,7 @@ function renderUmapPlot() {
       zeroline: false,
     },
     hovermode: 'closest',
+    hoverdistance: 25,
     autosize: true,
     legend: {
       font: { color: textColor, size: 10 },
@@ -305,21 +332,41 @@ function renderUmapPlot() {
   };
 
   window.Plotly.newPlot(plotElem, traces, layout, config).then(() => {
+    if (typeof plotElem.removeAllListeners === 'function') {
+      plotElem.removeAllListeners('plotly_hover');
+      plotElem.removeAllListeners('plotly_unhover');
+      plotElem.removeAllListeners('plotly_click');
+      plotElem.removeAllListeners('plotly_legendclick');
+    }
+
     // Attach hover listener for thumbnail preview
     plotElem.on('plotly_hover', (eventData) => {
-      if (!eventData.points || eventData.points.length === 0) return;
-      const pt = eventData.points[0].customdata;
+      if (!eventData || !eventData.points || eventData.points.length === 0) return;
+      const pt = resolveEventPoint(eventData.points[0]);
       if (!pt) return;
 
-      updateInspectorPanel(pt);
+      lastInspectedPoint = pt;
+      updateInspectorPanel(pt, false);
+    });
+
+    // Retain last inspected segment cleanly when moving away from a point
+    plotElem.on('plotly_unhover', () => {
+      if (lastInspectedPoint) {
+        const hintElem = document.getElementById('umap-inspector-hint');
+        if (hintElem) {
+          hintElem.textContent = 'Retained last inspected segment — hover another point to update or click to open group.';
+        }
+      }
     });
 
     // Attach click listener for group review navigation
     plotElem.on('plotly_click', (eventData) => {
-      if (!eventData.points || eventData.points.length === 0) return;
-      const pt = eventData.points[0].customdata;
+      if (!eventData || !eventData.points || eventData.points.length === 0) return;
+      const pt = resolveEventPoint(eventData.points[0]);
       if (!pt) return;
 
+      lastInspectedPoint = pt;
+      updateInspectorPanel(pt, false);
       sessionStorage.setItem('sih26187_selected_group', pt.cluster_id);
       window.location.hash = '#review';
       showToast(`Opening Activity Group ${String(pt.cluster_id).padStart(2, '0')} in Review`, 'info', 2000);
@@ -335,10 +382,15 @@ function renderUmapPlot() {
       }
       return true; // allow normal legend toggle
     });
+
+    // Restore retained selection after toggle re-render if one existed
+    if (lastInspectedPoint) {
+      updateInspectorPanel(lastInspectedPoint, true);
+    }
   });
 }
 
-function updateInspectorPanel(pt) {
+function updateInspectorPanel(pt, isRetained = false) {
   const thumbBox = document.getElementById('umap-thumb-box');
   const sidElem = document.getElementById('insp-segment-id');
   const vidElem = document.getElementById('insp-video-id');
@@ -346,24 +398,53 @@ function updateInspectorPanel(pt) {
   const distElem = document.getElementById('insp-dist');
   const splitElem = document.getElementById('insp-split');
   const openBtn = document.getElementById('btn-open-selected-group');
+  const hintElem = document.getElementById('umap-inspector-hint');
 
-  if (thumbBox) {
-    thumbBox.innerHTML = `
-      <img src="/api/segments/${pt.segment_id}/thumbnail" alt="Thumbnail for ${pt.segment_id}"
-           onerror="this.onerror=null; this.parentElement.innerHTML='<div style=\\'color: var(--text-muted); font-size: 0.75rem; text-align: center; padding: 1rem;\\'>Thumbnail not available on disk</div>';">
-    `;
+  const currentToken = ++inspectorRenderToken;
+
+  if (hintElem) {
+    hintElem.textContent = isRetained
+      ? 'Retained last inspected segment — hover another point to update or click to open group.'
+      : 'Inspecting hovered segment. Click point or button below to open its group.';
   }
 
   if (sidElem) sidElem.textContent = pt.segment_id + (pt.is_representative ? ' (⭐ Representative)' : '');
-  if (vidElem) vidElem.textContent = pt.video_id;
+  if (vidElem) vidElem.textContent = pt.video_id || '—';
   if (grpElem) grpElem.textContent = `Group ${String(pt.cluster_id).padStart(2, '0')}`;
-  if (distElem) distElem.textContent = pt.distance_to_centroid.toFixed(4);
+
+  if (distElem) {
+    const distNum = Number(pt.distance_to_centroid);
+    distElem.textContent = Number.isFinite(distNum) ? distNum.toFixed(4) : '—';
+  }
   if (splitElem) splitElem.textContent = pt.split || 'test';
 
   if (openBtn) {
     openBtn.style.display = 'inline-flex';
     openBtn.setAttribute('data-group-id', pt.cluster_id);
     openBtn.innerHTML = `<span>📁 Open Group ${String(pt.cluster_id).padStart(2, '0')} in Review</span>`;
+  }
+
+  if (thumbBox) {
+    thumbBox.innerHTML = '';
+    const loadingEl = document.createElement('div');
+    loadingEl.className = 'umap-thumb-placeholder';
+    loadingEl.textContent = 'Loading keyframe...';
+    thumbBox.appendChild(loadingEl);
+
+    const img = document.createElement('img');
+    img.alt = `Thumbnail for ${pt.segment_id}`;
+    img.style.display = 'none';
+    img.onload = () => {
+      if (currentToken !== inspectorRenderToken) return;
+      loadingEl.remove();
+      img.style.display = 'block';
+    };
+    img.onerror = () => {
+      if (currentToken !== inspectorRenderToken) return;
+      thumbBox.innerHTML = '<div class="umap-thumb-placeholder">Thumbnail not available on disk</div>';
+    };
+    img.src = `/api/segments/${encodeURIComponent(pt.segment_id)}/thumbnail`;
+    thumbBox.appendChild(img);
   }
 }
 

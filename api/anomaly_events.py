@@ -83,11 +83,34 @@ class AnomalyEventManager:
         self._lock = threading.Lock()
 
         self._init_db()
+        # Hydrate bounded in-memory history from SQLite so recent events survive restarts
+        for row_dict in reversed(self._load_recent_from_db(limit=self.max_events)):
+            self._event_history.append(AnomalyEvent(
+                event_id=row_dict["event_id"],
+                camera_id=row_dict["camera_id"],
+                camera_name=row_dict["camera_name"],
+                start_timestamp=row_dict["start_timestamp"],
+                last_observed_timestamp=row_dict["last_observed_timestamp"],
+                start_epoch=row_dict["start_epoch"],
+                last_observed_epoch=row_dict["last_observed_epoch"],
+                current_anomaly_score=row_dict["current_anomaly_score"],
+                max_anomaly_score=row_dict["max_anomaly_score"],
+                baseline_median=row_dict["baseline_median"],
+                baseline_mad=row_dict["baseline_mad"],
+                baseline_ema=row_dict["baseline_ema"],
+                current_motion_energy=row_dict["current_motion_energy"],
+                anomaly_classification=row_dict["anomaly_classification"],
+                duration=row_dict["duration"],
+                event_status=row_dict["event_status"],
+                explanation=row_dict["explanation"],
+            ))
 
     def _init_db(self) -> None:
         """Create anomaly_events table if not present."""
         try:
             with sqlite3.connect(self.db_path, timeout=5.0) as conn:
+                conn.execute("PRAGMA journal_mode = WAL")
+                conn.execute("PRAGMA busy_timeout = 5000")
                 conn.execute("""
                     CREATE TABLE IF NOT EXISTS anomaly_events (
                         event_id TEXT PRIMARY KEY,
@@ -262,6 +285,7 @@ class AnomalyEventManager:
         def _task():
             try:
                 with sqlite3.connect(self.db_path, timeout=5.0) as conn:
+                    conn.execute("PRAGMA busy_timeout = 5000")
                     conn.execute("""
                         INSERT INTO anomaly_events (
                             event_id, camera_id, camera_name, start_timestamp, last_observed_timestamp,

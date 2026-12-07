@@ -211,3 +211,4 @@ Visual evidence has been captured and archived at:
 - **Branch:** `web-ui`
 - **Commit Hash:** Pending commit
 - **Commit Message:** `Add interpretable summaries to activity groups`
+

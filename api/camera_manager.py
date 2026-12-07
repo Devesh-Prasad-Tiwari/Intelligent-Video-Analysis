@@ -25,7 +25,7 @@ import re
 import sqlite3
 import threading
 import time
-from typing import Any, Dict, Generator, List, Optional
+from typing import Any, Callable, Dict, Generator, List, Optional, Tuple
 from urllib.parse import urlparse
 
 import cv2
@@ -95,6 +95,33 @@ def validate_demo_video_path(path_str: str) -> str:
         raise ValueError("Unsupported demo video format. Must be .mp4, .avi, .mkv, or .mov.")
 
     return str(p)
+
+
+def validate_readable_video_source(path_str: str) -> str:
+    """
+    Validate that a demo video path resolves strictly inside DATA_DIR,
+    exists with a supported extension, and can be opened and decoded by OpenCV.
+    """
+    valid_path = validate_demo_video_path(path_str)
+    cap = None
+    try:
+        cap = cv2.VideoCapture(valid_path)
+        if cap is None or not cap.isOpened():
+            raise ValueError(f"Video file cannot be opened by OpenCV: {pathlib.Path(valid_path).name}")
+        ret, frame = cap.read()
+        if not ret or frame is None or getattr(frame, "size", 0) == 0:
+            raise ValueError(f"Video file has no readable frames in OpenCV: {pathlib.Path(valid_path).name}")
+    except ValueError:
+        raise
+    except Exception as e:
+        raise ValueError(f"OpenCV failed to read video file '{pathlib.Path(valid_path).name}': {e}")
+    finally:
+        if cap is not None:
+            try:
+                cap.release()
+            except Exception:
+                pass
+    return valid_path
 
 
 def validate_stream_url(url: str, is_demo: bool = False) -> str:
@@ -435,6 +462,7 @@ class CameraStreamWorker:
                 pass
         if self._thread and self._thread.is_alive():
             self._thread.join(timeout=timeout_sec)
+        self._cap = None
         self.status = "disconnected"
         self.repository.update_status(self.camera_id, status="disconnected")
 
@@ -576,38 +604,42 @@ class CameraStreamWorker:
             log.info("Camera '%s' reset to frame 0.", self.camera_id)
 
     def change_source(self, new_source: str) -> None:
-        """Switch video source dynamically."""
-        valid_path = validate_demo_video_path(new_source) if self.is_demo else validate_stream_url(new_source)
-        with self._lock:
+        """Stop previous capture, reset frame cache/counters/health, update source, and restart stream."""
+        valid_path = validate_readable_video_source(new_source) if self.is_demo else validate_stream_url(new_source)
+
+        # Safely stop any active capture loop and release OpenCV handle before switching
+        self.stop()
+
+        with self._frame_cond:
             self.raw_url = valid_path
             self.video_filename = pathlib.Path(valid_path).name if self.is_demo else None
-            if self._cap:
-                try:
-                    self._cap.release()
-                except Exception:
-                    pass
-                self._cap = None
+            self._cap = None
+            self.latest_frame = None
+            self._latest_jpeg = None
+            self._frame_id = 0
+            self._last_frame_epoch = 0.0
             self.current_frame_pos = 0
+            self.total_frames = 0
+            self.total_frames_received = 0
+            self.reconnect_count = 0
+            self.is_paused = False
+            self.error_message = None
+            self.resolution = None
+            self.fps = None
+            self.connection_timestamp = None
+            self.last_seen = None
             self._fps_meas_start = time.time()
             self._frames_since_meas = 0
-            # Open new capture
-            cap = self._open_capture(valid_path)
-            if cap and cap.isOpened():
-                self._cap = cap
-                try:
-                    self.total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
-                except Exception:
-                    self.total_frames = 0
-                ret, frame = cap.read()
-                if ret and frame is not None:
-                    ok, buf = cv2.imencode(".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), self.jpeg_quality])
-                    if ok:
-                        with self._frame_cond:
-                            self.latest_frame = frame
-                            self._latest_jpeg = buf.tobytes()
-                            self._frame_id += 1
-                            self.current_frame_pos = 1
-                            self._frame_cond.notify_all()
+            self._frame_cond.notify_all()
+
+        self.repository.update_camera(self.camera_id, CameraUpdateRequest(rtsp_url=valid_path))
+        self.start()
+
+        if self.is_demo:
+            with self._frame_cond:
+                if self.status == "connecting":
+                    self._frame_cond.wait(timeout=0.25)
+
         log.info("Camera '%s' source changed to %s.", self.camera_id, self.video_filename or self.raw_url)
 
     def _open_capture(self, source: str) -> Optional[cv2.VideoCapture]:
@@ -903,6 +935,8 @@ class CameraStreamManager:
         self.repository = repository or CameraRepository()
         self.workers: Dict[str, CameraStreamWorker] = {}
         self._lock = threading.RLock()
+        self.on_camera_started: Optional[Callable[[str, bool], None]] = None
+        self.on_camera_stopped: Optional[Callable[[str], None]] = None
 
     def _build_standby_health(self, cam_dict: Dict[str, Any]) -> Dict[str, Any]:
         cid = cam_dict["camera_id"]
@@ -968,10 +1002,8 @@ class CameraStreamManager:
                     cam_copy["error_message"] = worker.error_message
                     if worker.last_seen:
                         cam_copy["last_seen"] = worker.last_seen
-                    if worker.resolution:
-                        cam_copy["resolution"] = worker.resolution
-                    if worker.fps:
-                        cam_copy["fps"] = worker.fps
+                    cam_copy["resolution"] = worker.resolution
+                    cam_copy["fps"] = worker.fps
                     if worker.connection_timestamp:
                         cam_copy["connection_timestamp"] = worker.connection_timestamp
                     health = worker.get_health()
@@ -1102,13 +1134,21 @@ class CameraStreamManager:
                     if new_worker.status == "connecting":
                         new_worker._frame_cond.wait(timeout=0.15)
 
-            return {
+            result = {
                 "status": new_worker.status,
                 "camera_id": camera_id,
                 "is_demo": is_demo,
                 "message": f"Connection initiated for camera '{camera_id}'.",
                 "masked_url": mask_stream_url(cam["rtsp_url"]),
             }
+
+        if self.on_camera_started:
+            try:
+                self.on_camera_started(camera_id, False)
+            except Exception as e:
+                log.debug("on_camera_started hook error for '%s': %s", camera_id, e)
+
+        return result
 
     def disconnect_camera(self, camera_id: str) -> Dict[str, Any]:
         """Safely disconnect a camera and release resources."""
@@ -1123,11 +1163,19 @@ class CameraStreamManager:
 
             self.repository.update_status(camera_id, status="disconnected")
 
-            return {
+            result = {
                 "status": "disconnected",
                 "camera_id": camera_id,
                 "message": f"Camera '{camera_id}' disconnected.",
             }
+
+        if self.on_camera_stopped:
+            try:
+                self.on_camera_stopped(camera_id)
+            except Exception as e:
+                log.debug("on_camera_stopped hook error for '%s': %s", camera_id, e)
+
+        return result
 
     def pause_camera(self, camera_id: str) -> Dict[str, Any]:
         """Pause playback on active camera stream."""
@@ -1171,28 +1219,56 @@ class CameraStreamManager:
             }
 
     def change_camera_source(self, camera_id: str, new_source: str) -> Dict[str, Any]:
-        """Change video source for simulated camera."""
+        """Validate, persist, and reinitialise video source for a camera independently."""
         valid_cid = validate_camera_id(camera_id)
         cam = self.repository.get_camera(valid_cid)
         if not cam:
             raise KeyError(f"Camera '{valid_cid}' not found in registry.")
 
         is_demo = bool(cam.get("is_demo", 0))
-        valid_path = validate_demo_video_path(new_source) if is_demo else validate_stream_url(new_source)
+        valid_path = validate_readable_video_source(new_source) if is_demo else validate_stream_url(new_source)
 
-        # Update in database
+        # Persist updated source to SQLite registry
         self.repository.update_camera(valid_cid, CameraUpdateRequest(rtsp_url=valid_path))
 
         with self._lock:
-            worker = self.workers.get(valid_cid)
-            if worker:
-                worker.change_source(valid_path)
+            old_worker = self.workers.pop(valid_cid, None)
+            preserved_speed = old_worker.playback_speed if old_worker else 1.0
+            if old_worker:
+                old_worker.stop()
+
+            new_worker = CameraStreamWorker(
+                camera_id=valid_cid,
+                rtsp_url=valid_path,
+                repository=self.repository,
+                is_demo=is_demo,
+            )
+            new_worker.playback_speed = preserved_speed
+            self.workers[valid_cid] = new_worker
+            new_worker.start()
+
+            if is_demo:
+                with new_worker._frame_cond:
+                    if new_worker.status == "connecting":
+                        new_worker._frame_cond.wait(timeout=0.25)
+
+            health = new_worker.get_health()
+
+        if self.on_camera_started:
+            try:
+                self.on_camera_started(valid_cid, True)
+            except Exception as e:
+                log.debug("on_camera_started hook error for '%s': %s", valid_cid, e)
 
         return {
             "status": "success",
             "camera_id": valid_cid,
             "rtsp_url": mask_stream_url(valid_path),
             "video_filename": pathlib.Path(valid_path).name,
+            "camera_status": new_worker.status,
+            "playback_state": health["playback_state"],
+            "is_demo": is_demo,
+            "message": f"Video source reassigned to '{pathlib.Path(valid_path).name}' for camera '{valid_cid}'.",
         }
 
     # ─────────────────────────────────────────────────────────────────────────
@@ -1235,6 +1311,13 @@ class CameraStreamManager:
                     except Exception as e:
                         log.warning("Failed to stop simulated camera '%s': %s", cid, e)
                     self.workers.pop(cid, None)
+
+        if self.on_camera_stopped:
+            for cid in stopped:
+                try:
+                    self.on_camera_stopped(cid)
+                except Exception:
+                    pass
 
         return {
             "status": "success",
@@ -1335,7 +1418,14 @@ class CameraStreamManager:
             worker = self.workers.pop(camera_id, None)
             if worker:
                 worker.stop()
-            return self.repository.delete_camera(camera_id)
+            deleted = self.repository.delete_camera(camera_id)
+
+        if self.on_camera_stopped:
+            try:
+                self.on_camera_stopped(camera_id)
+            except Exception:
+                pass
+        return deleted
 
     def shutdown(self) -> None:
         """Graceful shutdown: disconnect all active streams."""

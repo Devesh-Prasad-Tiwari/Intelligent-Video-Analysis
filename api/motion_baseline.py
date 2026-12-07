@@ -99,9 +99,13 @@ class CameraBaselineTracker:
             if self._is_paused:
                 return self._compute_stats_unlocked()
 
-            # Record in rolling history deque
-            self._history.append(clamped_energy)
             self._total_observations += 1
+
+            # Once baseline has reached minimum readiness, do not append extreme outliers
+            # to the rolling median/MAD history buffer so sustained spikes cannot poison
+            # the learned baseline distribution.
+            if not (is_outlier and len(self._history) >= self.min_ready_samples):
+                self._history.append(clamped_energy)
 
             # Update Exponential Moving Average (EMA)
             # EMA(t) = alpha * X(t) + (1 - alpha) * EMA(t-1)

@@ -450,8 +450,10 @@ class CameraAnalyticsWorker:
         roi_baseline_manager: Optional[ROIBaselineManager] = None,
         roi_anomaly_manager: Optional[ROIAnomalyManager] = None,
         roi_event_manager: Optional[ROIEventManager] = None,
+        camera_name: Optional[str] = None,
     ):
         self.camera_id = camera_id
+        self.camera_name = camera_name or camera_id
         self.camera_manager = camera_manager
         self.target_fps = max(1.0, min(float(target_fps), 30.0))
         self.detector = MotionDetector(**(detector_kwargs or {}))
@@ -629,7 +631,14 @@ class CameraAnalyticsWorker:
             t_anomaly_evaluated = t_baseline_evaluated
             if self.baseline_manager and self.anomaly_manager:
                 curr_energy = stats.get("motion_energy", 0.0)
-                is_outlier = (self.anomaly_manager.get_latest_assessment(self.camera_id).get("robust_z_score", 0.0) > 4.5)
+                pre_baseline = self.baseline_manager.get_baseline(self.camera_id)
+                pre_med = float(pre_baseline.get("median_energy", 0.0))
+                pre_mad = float(pre_baseline.get("mad", 0.0))
+                pre_ready = (pre_baseline.get("learning_status") == "READY" and pre_mad >= 0.001)
+                pre_z = (0.6745 * (curr_energy - pre_med) / pre_mad) if pre_ready else 0.0
+                prev_z = float(self.anomaly_manager.get_latest_assessment(self.camera_id).get("robust_z_score", 0.0))
+                is_outlier = (pre_z >= 2.5) or (prev_z >= 3.0)
+
                 baseline_data = self.baseline_manager.update_baseline(
                     camera_id=self.camera_id,
                     energy=curr_energy,
@@ -639,11 +648,12 @@ class CameraAnalyticsWorker:
                     timestamp=stats.get("timestamp"),
                 )
                 t_baseline_evaluated = time.time()
+                cam_label = getattr(worker, "camera_name", None) or self.camera_name or self.camera_id
                 anomaly_data = self.anomaly_manager.evaluate_anomaly(
                     camera_id=self.camera_id,
                     current_energy=curr_energy,
                     baseline_stats=baseline_data,
-                    camera_name=getattr(worker, "camera_name", self.camera_id),
+                    camera_name=cam_label,
                     epoch=time.time(),
                     timestamp=stats.get("timestamp"),
                 )
@@ -651,7 +661,7 @@ class CameraAnalyticsWorker:
                 if self.event_manager:
                     self.event_manager.process_assessment(
                         camera_id=self.camera_id,
-                        camera_name=getattr(worker, "camera_name", self.camera_id),
+                        camera_name=cam_label,
                         assessment=anomaly_data,
                     )
 
@@ -800,7 +810,90 @@ class MotionAnalyticsManager:
         self.roi_event_manager = roi_event_manager
         self.roi_validation_suite = roi_validation_suite
         self.is_running: bool = False
+        self._manually_stopped: bool = False
         self._lock = threading.Lock()
+
+    def _create_camera_worker(self, cid: str, camera_name: Optional[str] = None) -> CameraAnalyticsWorker:
+        analyzer = self.temporal_analyzers.setdefault(cid, TemporalActivityAnalyzer(cid))
+        cam_rec = self.camera_manager.get_camera(cid) if hasattr(self.camera_manager, "get_camera") else None
+        resolved_name = camera_name or (cam_rec.get("camera_name") if cam_rec else cid) or cid
+        return CameraAnalyticsWorker(
+            camera_id=cid,
+            camera_manager=self.camera_manager,
+            target_fps=self.default_analysis_fps,
+            temporal_analyzer=analyzer,
+            baseline_manager=self.baseline_manager,
+            anomaly_manager=self.anomaly_manager,
+            event_manager=self.event_manager,
+            correlation_engine=self.correlation_engine,
+            spatial_filter=self.spatial_filter,
+            roi_baseline_manager=self.roi_baseline_manager,
+            roi_anomaly_manager=self.roi_anomaly_manager,
+            roi_event_manager=self.roi_event_manager,
+            camera_name=resolved_name,
+        )
+
+    def ensure_camera_analytics(self, camera_id: str, reset_state: bool = False, force: bool = False) -> bool:
+        """
+        Ensure an analytics worker is running for an active/connected camera without
+        force-connecting idle cameras. When reset_state=True (e.g. source switch),
+        resets the camera's baseline/anomaly state so previous footage cannot contaminate it.
+        """
+        with self._lock:
+            if self._manually_stopped and not force:
+                return False
+            if force:
+                self._manually_stopped = False
+
+            stream_worker = self.camera_manager.get_worker(camera_id)
+            if not stream_worker or stream_worker.status not in ("connected", "connecting"):
+                return False
+
+            if reset_state:
+                existing = self.workers.pop(camera_id, None)
+                if existing:
+                    existing.stop()
+                self.baseline_manager.reset_camera_baseline(camera_id)
+                self.anomaly_manager.reset_camera(camera_id)
+                self.event_manager.reset_camera(camera_id)
+                if camera_id in self.temporal_analyzers:
+                    self.temporal_analyzers[camera_id] = TemporalActivityAnalyzer(camera_id)
+
+            if camera_id not in self.workers or not self.workers[camera_id].is_alive():
+                self.workers[camera_id] = self._create_camera_worker(camera_id)
+                self.workers[camera_id].start()
+
+            self.is_running = True
+            return True
+
+    def ensure_connected_cameras_monitored(self) -> Dict[str, Any]:
+        """Start analytics workers for all currently connected/connecting cameras only."""
+        active_stream_ids: List[str] = []
+        if hasattr(self.camera_manager, "workers"):
+            for cid, sw in list(self.camera_manager.workers.items()):
+                if getattr(sw, "status", None) in ("connected", "connecting"):
+                    active_stream_ids.append(cid)
+
+        started_ids: List[str] = []
+        for cid in active_stream_ids:
+            if self.ensure_camera_analytics(cid):
+                started_ids.append(cid)
+
+        return {
+            "status": "running" if started_ids else ("stopped" if self._manually_stopped else "idle"),
+            "active_cameras": len([w for w in self.workers.values() if w.is_alive()]),
+            "monitored_cameras": started_ids,
+        }
+
+    def stop_camera_analytics(self, camera_id: str) -> None:
+        """Stop analytics worker for a disconnected or deleted camera."""
+        with self._lock:
+            w = self.workers.pop(camera_id, None)
+            if w:
+                w.stop()
+            self.event_manager.reset_camera(camera_id)
+            if not any(worker.is_alive() for worker in self.workers.values()):
+                self.is_running = False
 
     def start_analytics(self, camera_ids: Optional[List[str]] = None) -> Dict[str, Any]:
         """
@@ -809,6 +902,7 @@ class MotionAnalyticsManager:
         Auto-connects registered cameras if they are currently idle.
         """
         with self._lock:
+            self._manually_stopped = False
             all_cams = self.camera_manager.list_cameras()
             target_ids = camera_ids if camera_ids is not None else [c["camera_id"] for c in all_cams]
 
@@ -826,23 +920,8 @@ class MotionAnalyticsManager:
                 if not worker:
                     continue
 
-                analyzer = self.temporal_analyzers.setdefault(cid, TemporalActivityAnalyzer(cid))
-
                 if cid not in self.workers:
-                    self.workers[cid] = CameraAnalyticsWorker(
-                        camera_id=cid,
-                        camera_manager=self.camera_manager,
-                        target_fps=self.default_analysis_fps,
-                        temporal_analyzer=analyzer,
-                        baseline_manager=self.baseline_manager,
-                        anomaly_manager=self.anomaly_manager,
-                        event_manager=self.event_manager,
-                        correlation_engine=self.correlation_engine,
-                        spatial_filter=self.spatial_filter,
-                        roi_baseline_manager=self.roi_baseline_manager,
-                        roi_anomaly_manager=self.roi_anomaly_manager,
-                        roi_event_manager=self.roi_event_manager,
-                    )
+                    self.workers[cid] = self._create_camera_worker(cid)
                 self.workers[cid].start()
                 started_count += 1
 
@@ -857,6 +936,7 @@ class MotionAnalyticsManager:
     def stop_analytics(self) -> Dict[str, Any]:
         """Stop all running analytics workers cleanly without deleting history."""
         with self._lock:
+            self._manually_stopped = True
             stopped_count = 0
             for cid, w in list(self.workers.items()):
                 w.stop()
